@@ -1670,7 +1670,8 @@ PharoMcpServer >> registerToolsOn: aServer [
 	self registerXRefToolsOn: aServer.
 	self registerInstanceVariableToolsOn: aServer.
 	self registerNewToolsOn: aServer.
-	self registerBatchToolsOn: aServer
+	self registerBatchToolsOn: aServer.
+	self registerDevWorkflowToolsOn: aServer
 ]
 
 { #category : 'tool registration' }
@@ -2036,4 +2037,437 @@ PharoMcpServer >> updateSlotsInClassNamed: className with: aBlock [
 	builder slots: (aBlock value: (class slots collect: [ :s | s name ]) asArray).
 	self mutateImageDuring: [ builder install ].
 	^ ((self classNamed: className) slots collect: [ :s | s name ]) asArray
+]
+
+{ #category : 'dev workflow' }
+PharoMcpServer >> imageInfo [
+	"Answer lines describing this image: role, image file, Pharo version, MCP port and the state of every Iceberg repository. Lets an agent confirm which image it is attached to before editing."
+
+	| stream |
+	stream := WriteStream on: String new.
+	stream
+		nextPutAll: 'role=';
+		nextPutAll: (Smalltalk os environment at: 'PHARO_MCP_ROLE' ifAbsent: [ 'unset' ]);
+		cr;
+		nextPutAll: 'image=';
+		nextPutAll: Smalltalk image imageFile fullName;
+		cr;
+		nextPutAll: 'pharo=';
+		nextPutAll: SystemVersion current asString;
+		cr;
+		nextPutAll: 'mcpPort=';
+		print: port;
+		cr.
+	IceRepository registry do: [ :repo |
+		[ | wc |
+		wc := repo workingCopy.
+		stream
+			nextPutAll: 'repo=';
+			nextPutAll: repo name;
+			nextPutAll: ' branch=';
+			nextPutAll: (wc isDetached ifTrue: [ '(detached)' ] ifFalse: [ repo branch name ]);
+			nextPutAll: ' head=';
+			nextPutAll: repo headCommit shortId;
+			nextPutAll: ' modified=';
+			print: wc isModified;
+			cr ]
+			on: Error
+			do: [ :e |
+				stream
+					nextPutAll: 'repo=';
+					nextPutAll: repo name;
+					nextPutAll: ' ERROR: ';
+					nextPutAll: e messageText asString;
+					cr ] ].
+	^ stream contents
+]
+
+{ #category : 'iceberg' }
+PharoMcpServer >> iceDiffFor: aRepositoryName [
+	"Answer one line per changed class or method between the image and the last commit of the repository: Addition, Removal or Modification, then Class>>selector. Use it before pharo_ice_commit to see image drift."
+
+	| repo lines |
+	repo := self iceRepositoryNamed: aRepositoryName.
+	repo ifNil: [ ^ 'ERROR: repository not found: ' , aRepositoryName ].
+	lines := OrderedCollection new.
+	repo workingCopyDiff tree allChildrenDo: [ :node | | op def |
+		op := node value.
+		(op respondsTo: #definition) ifTrue: [
+			def := op definition.
+			((op class name = #IceNoModification) not and: [
+				 (def isKindOf: IceMethodDefinition) or: [ def isKindOf: IceClassDefinition ] ])
+				ifTrue: [
+					lines add: ((op class name allButFirst: 3) , ' ' , (def isMethodDefinition
+								  ifTrue: [ node parent key asString , '>>' , node key asString ]
+								  ifFalse: [ 'class ' , node key asString ])) ] ] ].
+	^ lines isEmpty
+		  ifTrue: [ 'no changes' ]
+		  ifFalse: [ (lines size printString , ' changes' , String cr) , (self stringsAsLines: lines asSortedCollection) ]
+]
+
+{ #category : 'iceberg' }
+PharoMcpServer >> iceRefresh: aRepositoryName [
+	"Re-anchor the working copy of the repository to its head commit after the git CLI committed, pulled, rebased or switched branch outside the image (otherwise a commit raises IceWorkingCopyDesyncronized), then recompute the dirty packages. Does not load changed definitions into the image."
+
+	| repo |
+	repo := self iceRepositoryNamed: aRepositoryName.
+	repo ifNil: [ ^ 'ERROR: repository not found: ' , aRepositoryName ].
+	^ [ repo workingCopy adoptCommit: repo headCommit.
+	  repo workingCopy forceCalculateDirtyPackages.
+	  'refreshed ' , repo name , ' head=' , repo headCommit shortId , ' modified=' , repo workingCopy isModified printString ]
+		  on: Error
+		  do: [ :e | 'ERROR: ' , e messageText asString ]
+]
+
+{ #category : 'modification' }
+PharoMcpServer >> removeClassNamed: aClassName force: forceBoolean [
+	"Remove the class from the system. Unless forceBoolean, refuse when other methods reference it or it has subclasses, and answer what blocks the removal."
+
+	| class refs subs |
+	class := self classNamed: aClassName.
+	class ifNil: [ ^ 'ERROR: class not found: ' , aClassName ].
+	refs := ((SystemNavigation default allReferencesTo: class binding) reject: [ :m |
+		         m methodClass == class or: [ m methodClass == class class ] ])
+		        collect: [ :m | m methodClass name , '>>' , m selector ].
+	subs := class subclasses collect: [ :c | c name ].
+	(forceBoolean not and: [ refs notEmpty or: [ subs notEmpty ] ]) ifTrue: [
+		^ 'ERROR: not removed. subclasses: ' , subs size printString , ' ' , (subs first: (subs size min: 10)) printString
+		  , ' references: ' , refs size printString , ' ' , (refs asArray first: (refs size min: 20)) printString ].
+	self mutateImageDuring: [ class removeFromSystem ].
+	^ 'removed ' , aClassName
+]
+
+{ #category : 'modification' }
+PharoMcpServer >> runRefactoring: aRefactoring [
+	"Execute a refactoring with the Epicea monitor off. Answer 'ok' or an ERROR text carrying the refactoring's own message."
+
+	^ [ self mutateImageDuring: [ aRefactoring execute ].
+	  'ok' ]
+		  on: RBRefactoringError , RBRefactoringWarning , Error
+		  do: [ :e | 'ERROR: ' , e messageText asString ]
+]
+
+{ #category : 'modification' }
+PharoMcpServer >> renameClass: anOldName to: aNewName [
+	"Rename a class and rewrite every reference to it in method sources."
+
+	(self classNamed: anOldName) ifNil: [ ^ 'ERROR: class not found: ' , anOldName ].
+	^ self runRefactoring: (ReRenameClassRefactoring rename: anOldName trimBoth asSymbol to: aNewName trimBoth asSymbol)
+]
+
+{ #category : 'modification' }
+PharoMcpServer >> renameMethod: aSelector in: aClassName to: aNewSelector [
+	"Rename a method and rewrite its senders. Both selectors must have the same number of arguments."
+
+	| class old new |
+	class := self classNamed: aClassName.
+	class ifNil: [ ^ 'ERROR: class not found: ' , aClassName ].
+	old := aSelector trimBoth asSymbol.
+	new := aNewSelector trimBoth asSymbol.
+	old numArgs = new numArgs ifFalse: [ ^ 'ERROR: selectors must have the same number of arguments' ].
+	(class includesSelector: old) ifFalse: [ ^ 'ERROR: selector not found: ' , aSelector ].
+	^ self runRefactoring: (ReRenameMethodRefactoring
+			   renameMethod: old
+			   in: class
+			   to: new
+			   permutation: (1 to: old numArgs) asArray)
+]
+
+{ #category : 'modification' }
+PharoMcpServer >> renameInstanceVariable: anOldName to: aNewName in: aClassName [
+	"Rename an instance variable and rewrite the methods that use it."
+
+	| class |
+	class := self classNamed: aClassName.
+	class ifNil: [ ^ 'ERROR: class not found: ' , aClassName ].
+	^ self runRefactoring: (RBRenameInstanceVariableRefactoring
+			   rename: anOldName trimBoth
+			   to: aNewName trimBoth
+			   in: class)
+]
+
+{ #category : 'modification' }
+PharoMcpServer >> recategorizeMethod: aSelector in: aClassName protocol: aProtocolName classSide: classSideBoolean [
+	"Move a method to another protocol of the same class."
+
+	| behavior |
+	behavior := self behaviorNamed: aClassName classSide: classSideBoolean.
+	behavior ifNil: [ ^ 'ERROR: class not found: ' , aClassName ].
+	(behavior includesSelector: aSelector trimBoth asSymbol) ifFalse: [ ^ 'ERROR: selector not found: ' , aSelector ].
+	self mutateImageDuring: [ behavior classify: aSelector trimBoth asSymbol under: aProtocolName trimBoth ].
+	^ 'ok'
+]
+
+{ #category : 'modification' }
+PharoMcpServer >> setCommentOf: aClassName to: aString [
+	"Set the class comment."
+
+	| class |
+	class := self classNamed: aClassName.
+	class ifNil: [ ^ 'ERROR: class not found: ' , aClassName ].
+	self mutateImageDuring: [ class comment: aString ].
+	^ 'ok'
+]
+
+{ #category : 'modification' }
+PharoMcpServer >> setSuperclassOf: aClassName to: aSuperclassName [
+	"Reinstall the class under a new superclass, preserving its methods."
+
+	| class superclass builder |
+	class := self classNamed: aClassName.
+	class ifNil: [ ^ 'ERROR: class not found: ' , aClassName ].
+	superclass := self classNamed: aSuperclassName.
+	superclass ifNil: [ ^ 'ERROR: class not found: ' , aSuperclassName ].
+	builder := ShiftClassBuilder new fillFor: class.
+	builder superclass: superclass.
+	^ [ self mutateImageDuring: [ builder install ].
+	  'ok: ' , aClassName , ' superclass is now ' , (self classNamed: aClassName) superclass name ]
+		  on: Error
+		  do: [ :e | 'ERROR: ' , e messageText asString ]
+]
+
+{ #category : 'modification' }
+PharoMcpServer >> addClassVariables: aNameList to: aClassName [
+	"Add class variables, skipping the ones already declared. Answers the class variable names."
+
+	| class |
+	class := self classNamed: aClassName.
+	class ifNil: [ ^ 'ERROR: class not found: ' , aClassName ].
+	^ [ (self normalizedNamesFrom: aNameList) do: [ :n |
+		  (class classVarNames includes: n asSymbol) ifFalse: [
+			  self mutateImageDuring: [ class addClassVarNamed: n asSymbol ] ] ].
+	  self stringsAsLines: class classVarNames asSortedCollection ]
+		  on: Error
+		  do: [ :e | 'ERROR: ' , e messageText asString ]
+]
+
+{ #category : 'modification' }
+PharoMcpServer >> removeClassVariables: aNameList from: aClassName [
+	"Remove class variables, refusing any that methods still reference. Answers the remaining class variable names."
+
+	| class |
+	class := self classNamed: aClassName.
+	class ifNil: [ ^ 'ERROR: class not found: ' , aClassName ].
+	^ [ (self normalizedNamesFrom: aNameList) do: [ :n | | binding users |
+		  (class classVarNames includes: n asSymbol) ifTrue: [
+			  binding := class classVariableNamed: n asSymbol.
+			  users := SystemNavigation default allReferencesTo: binding.
+			  users ifNotEmpty: [
+				  ^ 'ERROR: ' , n , ' is referenced by ' , users size printString , ' methods, first: ' , users first printString ].
+			  self mutateImageDuring: [ class removeClassVarNamed: n asSymbol ] ] ].
+	  self stringsAsLines: class classVarNames asSortedCollection ]
+		  on: Error
+		  do: [ :e | 'ERROR: ' , e messageText asString ]
+]
+
+{ #category : 'xref' }
+PharoMcpServer >> instVarReferencesIn: aClassName named: aVariableName [
+	"Answer the methods that read and write an instance variable, in the class and its subclasses, one per line as Class>>selector (read), (write) or (read write)."
+
+	| class name lines |
+	class := self classNamed: aClassName.
+	class ifNil: [ ^ 'ERROR: class not found: ' , aClassName ].
+	name := aVariableName trimBoth.
+	(class allInstVarNames includes: name) ifFalse: [ ^ 'ERROR: no instance variable ' , name , ' in ' , aClassName ].
+	lines := SortedCollection new.
+	class withAllSubclasses do: [ :c | | readers writers |
+		readers := c whichSelectorsRead: name.
+		writers := c whichSelectorsWrite: name.
+		(readers , writers) asSet do: [ :sel |
+			lines add: c name , '>>' , sel , ' ('
+				, ((readers includes: sel) ifTrue: [ 'read' ] ifFalse: [ '' ])
+				, (((readers includes: sel) and: [ writers includes: sel ]) ifTrue: [ ' ' ] ifFalse: [ '' ])
+				, ((writers includes: sel) ifTrue: [ 'write' ] ifFalse: [ '' ]) , ')' ] ].
+	^ lines isEmpty
+		  ifTrue: [ 'no references' ]
+		  ifFalse: [ self stringsAsLines: lines ]
+]
+
+{ #category : 'xref' }
+PharoMcpServer >> bindingReferencesIn: aClassName named: aName [
+	"Answer the methods that reference a class variable, a pool variable or a global visible from the class, one per line as Class>>selector."
+
+	| class binding refs |
+	class := self classNamed: aClassName.
+	class ifNil: [ ^ 'ERROR: class not found: ' , aClassName ].
+	binding := class bindingOf: aName trimBoth asSymbol.
+	binding ifNil: [ ^ 'ERROR: no class variable, pool variable or global ' , aName , ' visible from ' , aClassName ].
+	refs := (SystemNavigation default allReferencesTo: binding) collect: [ :m | m methodClass name , '>>' , m selector ].
+	^ refs isEmpty
+		  ifTrue: [ 'no references' ]
+		  ifFalse: [ self stringsAsLines: refs asSortedCollection ]
+]
+
+{ #category : 'tool registration' }
+PharoMcpServer >> registerDevWorkflowToolsOn: aServer [
+	"Tools for developing code through the image: identity, Iceberg drift and re-anchoring, refactorings, class shape edits and variable references."
+
+	aServer addTool: (McpTool
+			 name: 'pharo_image_info'
+			 description: 'Answer the role (PHARO_MCP_ROLE), image file, Pharo version, MCP port and the branch, head commit and modified state of every Iceberg repository. Call it before editing to confirm which image you are attached to.'
+			 inputSchema: (McpSchema object: {  } required: #(  ))
+			 handler: [ :args | McpToolResult successText: self imageInfo ]).
+
+	aServer addTool: (McpTool
+			 name: 'pharo_ice_diff'
+			 description: 'List the classes and methods that differ between the image and the last commit of the repository, as Addition, Removal or Modification Class>>selector. Run it before pharo_ice_commit to catch image drift.'
+			 inputSchema: (McpSchema
+					  object: { ('repositoryName' -> McpSchema string) }
+					  required: #( 'repositoryName' ))
+			 handler: [ :args | McpToolResult successText: (self iceDiffFor: (args at: 'repositoryName')) ]).
+
+	aServer addTool: (McpTool
+			 name: 'pharo_ice_refresh'
+			 description: 'Re-anchor the Iceberg working copy to the repository head after the git CLI committed, pulled, rebased or switched branch, and recompute the dirty packages. Does not load changed definitions into the image.'
+			 inputSchema: (McpSchema
+					  object: { ('repositoryName' -> McpSchema string) }
+					  required: #( 'repositoryName' ))
+			 handler: [ :args | McpToolResult successText: (self iceRefresh: (args at: 'repositoryName')) ]).
+
+	aServer addTool: (McpTool
+			 name: 'pharo_remove_class'
+			 description: 'Remove a class. Refuses when other methods reference it or it has subclasses, unless force is true, and then lists what blocks the removal.'
+			 inputSchema: (McpSchema
+					  object: {
+							  ('className' -> McpSchema string).
+							  ('force' -> (McpSchema string: 'true to remove despite references or subclasses (default false)')) }
+					  required: #( 'className' ))
+			 handler: [ :args |
+				 McpToolResult successText: (self
+						  removeClassNamed: (args at: 'className')
+						  force: (self booleanFrom: (args at: 'force' ifAbsent: [ 'false' ]) default: false)) ]).
+
+	aServer addTool: (McpTool
+			 name: 'pharo_rename_class'
+			 description: 'Rename a class and rewrite every reference to it in method sources (Pharo refactoring engine).'
+			 inputSchema: (McpSchema
+					  object: {
+							  ('className' -> McpSchema string).
+							  ('newName' -> McpSchema string) }
+					  required: #( 'className' 'newName' ))
+			 handler: [ :args |
+				 McpToolResult successText: (self renameClass: (args at: 'className') to: (args at: 'newName')) ]).
+
+	aServer addTool: (McpTool
+			 name: 'pharo_rename_method'
+			 description: 'Rename a method and rewrite its senders (Pharo refactoring engine). Both selectors need the same number of arguments.'
+			 inputSchema: (McpSchema
+					  object: {
+							  ('className' -> McpSchema string).
+							  ('selector' -> McpSchema string).
+							  ('newSelector' -> McpSchema string) }
+					  required: #( 'className' 'selector' 'newSelector' ))
+			 handler: [ :args |
+				 McpToolResult successText: (self
+						  renameMethod: (args at: 'selector')
+						  in: (args at: 'className')
+						  to: (args at: 'newSelector')) ]).
+
+	aServer addTool: (McpTool
+			 name: 'pharo_rename_instance_variable'
+			 description: 'Rename an instance variable and rewrite the methods that use it (Pharo refactoring engine).'
+			 inputSchema: (McpSchema
+					  object: {
+							  ('className' -> McpSchema string).
+							  ('instanceVariable' -> McpSchema string).
+							  ('newName' -> McpSchema string) }
+					  required: #( 'className' 'instanceVariable' 'newName' ))
+			 handler: [ :args |
+				 McpToolResult successText: (self
+						  renameInstanceVariable: (args at: 'instanceVariable')
+						  to: (args at: 'newName')
+						  in: (args at: 'className')) ]).
+
+	aServer addTool: (McpTool
+			 name: 'pharo_recategorize_method'
+			 description: 'Move a method to another protocol of the same class. Optionally class side.'
+			 inputSchema: (McpSchema
+					  object: {
+							  ('className' -> McpSchema string).
+							  ('selector' -> McpSchema string).
+							  ('protocol' -> McpSchema string).
+							  ('side' -> (McpSchema string: 'instance (default) or class')) }
+					  required: #( 'className' 'selector' 'protocol' ))
+			 handler: [ :args |
+				 McpToolResult successText: (self
+						  recategorizeMethod: (args at: 'selector')
+						  in: (args at: 'className')
+						  protocol: (args at: 'protocol')
+						  classSide: (self booleanFrom: (args at: 'side' ifAbsent: [ 'instance' ]) default: false)) ]).
+
+	aServer addTool: (McpTool
+			 name: 'pharo_set_class_comment'
+			 description: 'Set the comment of a class.'
+			 inputSchema: (McpSchema
+					  object: {
+							  ('className' -> McpSchema string).
+							  ('comment' -> McpSchema string) }
+					  required: #( 'className' 'comment' ))
+			 handler: [ :args |
+				 McpToolResult successText: (self setCommentOf: (args at: 'className') to: (args at: 'comment')) ]).
+
+	aServer addTool: (McpTool
+			 name: 'pharo_set_superclass'
+			 description: 'Reinstall a class under a new superclass, preserving its methods.'
+			 inputSchema: (McpSchema
+					  object: {
+							  ('className' -> McpSchema string).
+							  ('superclassName' -> McpSchema string) }
+					  required: #( 'className' 'superclassName' ))
+			 handler: [ :args |
+				 McpToolResult successText: (self
+						  setSuperclassOf: (args at: 'className')
+						  to: (args at: 'superclassName')) ]).
+
+	aServer addTool: (McpTool
+			 name: 'pharo_add_class_variables'
+			 description: 'Add class variables to a class (comma or space separated). Names already present are skipped. Answers the class variable names.'
+			 inputSchema: (McpSchema
+					  object: {
+							  ('className' -> McpSchema string).
+							  ('classVariables' -> McpSchema string) }
+					  required: #( 'className' 'classVariables' ))
+			 handler: [ :args |
+				 McpToolResult successText: (self
+						  addClassVariables: (args at: 'classVariables')
+						  to: (args at: 'className')) ]).
+
+	aServer addTool: (McpTool
+			 name: 'pharo_remove_class_variables'
+			 description: 'Remove class variables from a class (comma or space separated). Refuses a variable that methods still reference. Answers the remaining class variable names.'
+			 inputSchema: (McpSchema
+					  object: {
+							  ('className' -> McpSchema string).
+							  ('classVariables' -> McpSchema string) }
+					  required: #( 'className' 'classVariables' ))
+			 handler: [ :args |
+				 McpToolResult successText: (self
+						  removeClassVariables: (args at: 'classVariables')
+						  from: (args at: 'className')) ]).
+
+	aServer addTool: (McpTool
+			 name: 'pharo_inst_var_references'
+			 description: 'Answer the methods that read and write an instance variable, in the class and its subclasses, one per line as Class>>selector (read), (write) or (read write).'
+			 inputSchema: (McpSchema
+					  object: {
+							  ('className' -> McpSchema string).
+							  ('instanceVariable' -> McpSchema string) }
+					  required: #( 'className' 'instanceVariable' ))
+			 handler: [ :args |
+				 McpToolResult successText: (self
+						  instVarReferencesIn: (args at: 'className')
+						  named: (args at: 'instanceVariable')) ]).
+
+	aServer addTool: (McpTool
+			 name: 'pharo_binding_references'
+			 description: 'Answer the methods that reference a class variable, a pool variable or a global visible from the class, one per line as Class>>selector.'
+			 inputSchema: (McpSchema
+					  object: {
+							  ('className' -> McpSchema string).
+							  ('name' -> McpSchema string) }
+					  required: #( 'className' 'name' ))
+			 handler: [ :args |
+				 McpToolResult successText: (self
+						  bindingReferencesIn: (args at: 'className')
+						  named: (args at: 'name')) ])
 ]
