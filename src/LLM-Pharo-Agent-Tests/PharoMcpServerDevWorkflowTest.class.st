@@ -124,14 +124,15 @@ PharoMcpServerDevWorkflowTest >> testRemoveUnreferencedClass [
 
 { #category : 'tests' }
 PharoMcpServerDevWorkflowTest >> testRenameClassRewritesReferences [
+	"The refactoring engine rewrites every reference in the image, symbols and class names in THIS method included, so the scratch names below are strings only."
 	| result |
-	self makeScratchClass: #ZzPa9A slots: #(  ).
-	self makeScratchClass: #ZzPa9B slots: #(  ).
-	(Smalltalk globals at: #ZzPa9B) compile: 'make ^ ZzPa9A new' classified: 'test'.
+	self makeScratchClass: 'ZzPa9A' asSymbol slots: #(  ).
+	self makeScratchClass: 'ZzPa9B' asSymbol slots: #(  ).
+	(Smalltalk globals at: 'ZzPa9B' asSymbol) compile: 'make ^ ZzPa9A new' classified: 'test'.
 	result := self server renameClass: 'ZzPa9A' to: 'ZzPa9R'.
 	self assert: result equals: 'ok'.
-	self assert: ((Smalltalk globals at: #ZzPa9B) >> #make) sourceCode equals: 'make ^ ZzPa9R new'.
-	self deny: (Smalltalk globals includesKey: #ZzPa9A)
+	self assert: ((Smalltalk globals at: 'ZzPa9B' asSymbol) >> 'make' asSymbol) sourceCode equals: 'make ^ ZzPa9R new'.
+	self deny: (Smalltalk globals includesKey: 'ZzPa9A' asSymbol)
 ]
 
 { #category : 'tests' }
@@ -146,15 +147,16 @@ PharoMcpServerDevWorkflowTest >> testRenameInstanceVariableRewritesMethods [
 
 { #category : 'tests' }
 PharoMcpServerDevWorkflowTest >> testRenameMethodRewritesSenders [
+	"The refactoring engine rewrites every reference in the image, symbols and class names in THIS method included, so the scratch names below are strings only."
 	| a b |
-	a := self makeScratchClass: #ZzPa11A slots: #(  ).
-	b := self makeScratchClass: #ZzPa11B slots: #(  ).
+	a := self makeScratchClass: 'ZzPa11A' asSymbol slots: #(  ).
+	b := self makeScratchClass: 'ZzPa11B' asSymbol slots: #(  ).
 	a compile: 'zzOldName: x ^ x' classified: 'test'.
 	b compile: 'call ^ ZzPa11A new zzOldName: 3' classified: 'test'.
 	self assert: (self server renameMethod: 'zzOldName:' in: 'ZzPa11A' to: 'zzNewName:') equals: 'ok'.
-	self assert: (a includesSelector: #zzNewName:).
-	self deny: (a includesSelector: #zzOldName:).
-	self assert: (b >> #call) sourceCode equals: 'call ^ ZzPa11A new zzNewName: 3'.
+	self assert: (a includesSelector: 'zzNewName:' asSymbol).
+	self deny: (a includesSelector: 'zzOldName:' asSymbol).
+	self assert: (b >> 'call' asSymbol) sourceCode equals: 'call ^ ZzPa11A new zzNewName: 3'.
 	self assert: (self server renameMethod: 'zzNewName:' in: 'ZzPa11A' to: 'two:args:') equals: 'ERROR: selectors must have the same number of arguments'
 ]
 
@@ -223,18 +225,19 @@ PharoMcpServerDevWorkflowTest >> testPullUpAndPushDownMethod [
 
 { #category : 'tests' }
 PharoMcpServerDevWorkflowTest >> testRenameMethodRefusesWhenOtherClassesImplementIt [
+	"The refactoring engine rewrites every reference in the image, symbols and class names in THIS method included, so the scratch names below are strings only."
 	| a b result |
-	a := self makeScratchClass: #ZzPa30A slots: #(  ).
-	b := self makeScratchClass: #ZzPa30B slots: #(  ).
+	a := self makeScratchClass: 'ZzPa30A' asSymbol slots: #(  ).
+	b := self makeScratchClass: 'ZzPa30B' asSymbol slots: #(  ).
 	a compile: 'zzShared ^ 1' classified: 'test'.
 	b compile: 'zzShared ^ 2' classified: 'test'.
 	result := self server renameMethod: 'zzShared' in: 'ZzPa30A' to: 'zzRenamed'.
 	self assert: (result beginsWith: 'ERROR: not renamed').
 	self assert: (result includesSubstring: 'ZzPa30B>>zzShared').
-	self assert: (a includesSelector: #zzShared).
+	self assert: (a includesSelector: 'zzShared' asSymbol).
 	self assert: (self server renameMethod: 'zzShared' in: 'ZzPa30A' to: 'zzRenamed' allImplementors: true) equals: 'ok'.
-	self assert: (a includesSelector: #zzRenamed).
-	self assert: (b includesSelector: #zzRenamed)
+	self assert: (a includesSelector: 'zzRenamed' asSymbol).
+	self assert: (b includesSelector: 'zzRenamed' asSymbol)
 ]
 
 
