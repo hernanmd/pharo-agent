@@ -43,7 +43,7 @@ PharoMcpServerDevWorkflowTest >> testBindingReferences [
 	(Smalltalk globals at: #ZzPa0A) addClassVarNamed: #Shared.
 	(Smalltalk globals at: #ZzPa0A) compile: 'readShared ^ Shared' classified: 'test'.
 	result := self server bindingReferencesIn: 'ZzPa0A' named: 'Shared'.
-	self assert: result equals: 'ZzPa0A>>#readShared'.
+	self assert: result equals: 'ZzPa0A>>readShared'.
 	self assert: (self server bindingReferencesIn: 'ZzPa0A' named: 'NoSuchThing') equals: 'ERROR: no class variable, pool variable or global NoSuchThing visible from ZzPa0A'
 ]
 
@@ -92,9 +92,9 @@ PharoMcpServerDevWorkflowTest >> testInstVarReferences [
 	class compile: 'alpha: x alpha := x' classified: 'test'.
 	class compile: 'bump alpha := alpha + 1. ^ alpha' classified: 'test'.
 	result := self server instVarReferencesIn: 'ZzPa5A' named: 'alpha'.
-	self assert: (result includesSubstring: 'ZzPa5A>>#alpha (read)').
-	self assert: (result includesSubstring: 'ZzPa5A>>#alpha: (write)').
-	self assert: (result includesSubstring: 'ZzPa5A>>#bump (read write)').
+	self assert: (result includesSubstring: 'ZzPa5A>>alpha (read)').
+	self assert: (result includesSubstring: 'ZzPa5A>>alpha: (write)').
+	self assert: (result includesSubstring: 'ZzPa5A>>bump (read write)').
 	self assert: (self server instVarReferencesIn: 'ZzPa5A' named: 'beta') equals: 'ERROR: no instance variable beta in ZzPa5A'
 ]
 
@@ -116,7 +116,7 @@ PharoMcpServerDevWorkflowTest >> testRemoveClassRefusesReferencedClass [
 	(Smalltalk globals at: #ZzPa7B) compile: 'make ^ ZzPa7A new' classified: 'test'.
 	result := self server removeClassNamed: 'ZzPa7A' force: false.
 	self assert: (result beginsWith: 'ERROR: not removed').
-	self assert: (result includesSubstring: 'ZzPa7B>>#make').
+	self assert: (result includesSubstring: 'ZzPa7B>>make').
 	self assert: (Smalltalk globals includesKey: #ZzPa7A).
 	self assert: (self server removeClassNamed: 'ZzPa7A' force: true) equals: 'removed ZzPa7A'.
 	self deny: (Smalltalk globals includesKey: #ZzPa7A)
@@ -157,13 +157,13 @@ PharoMcpServerDevWorkflowTest >> testRenameMethodRewritesSenders [
 	| a b |
 	a := self makeScratchClass: #ZzPa11A slots: #(  ).
 	b := self makeScratchClass: #ZzPa11B slots: #(  ).
-	a compile: 'oldName: x ^ x' classified: 'test'.
-	b compile: 'call ^ ZzPa11A new oldName: 3' classified: 'test'.
-	self assert: (self server renameMethod: 'oldName:' in: 'ZzPa11A' to: 'newName:') equals: 'ok'.
-	self assert: (a includesSelector: #newName:).
-	self deny: (a includesSelector: #oldName:).
-	self assert: (b >> #call) sourceCode equals: 'call ^ ZzPa11A new newName: 3'.
-	self assert: (self server renameMethod: 'newName:' in: 'ZzPa11A' to: 'two:args:') equals: 'ERROR: selectors must have the same number of arguments'
+	a compile: 'zzOldName: x ^ x' classified: 'test'.
+	b compile: 'call ^ ZzPa11A new zzOldName: 3' classified: 'test'.
+	self assert: (self server renameMethod: 'zzOldName:' in: 'ZzPa11A' to: 'zzNewName:') equals: 'ok'.
+	self assert: (a includesSelector: #zzNewName:).
+	self deny: (a includesSelector: #zzOldName:).
+	self assert: (b >> #call) sourceCode equals: 'call ^ ZzPa11A new zzNewName: 3'.
+	self assert: (self server renameMethod: 'zzNewName:' in: 'ZzPa11A' to: 'two:args:') equals: 'ERROR: selectors must have the same number of arguments'
 ]
 
 { #category : 'tests' }

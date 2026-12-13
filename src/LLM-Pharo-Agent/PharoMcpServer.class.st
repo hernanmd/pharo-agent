@@ -2059,26 +2059,14 @@ PharoMcpServer >> imageInfo [
 		print: port;
 		cr.
 	IceRepository registry do: [ :repo |
-		[ | wc |
-		wc := repo workingCopy.
-		stream
-			nextPutAll: 'repo=';
-			nextPutAll: repo name;
-			nextPutAll: ' branch=';
-			nextPutAll: (wc isDetached ifTrue: [ '(detached)' ] ifFalse: [ repo branch name ]);
-			nextPutAll: ' head=';
-			nextPutAll: repo headCommit shortId;
-			nextPutAll: ' modified=';
-			print: wc isModified;
-			cr ]
-			on: Error
-			do: [ :e |
-				stream
-					nextPutAll: 'repo=';
-					nextPutAll: repo name;
-					nextPutAll: ' ERROR: ';
-					nextPutAll: e messageText asString;
-					cr ] ].
+		stream nextPutAll: ([ | wc |
+			 wc := repo workingCopy.
+			 'repo=' , repo name , ' branch='
+			 , (wc isDetached ifTrue: [ '(detached)' ] ifFalse: [ repo branch name ]) , ' head='
+			 , repo headCommit shortId , ' modified=' , wc isModified printString ]
+			 on: Error
+			 do: [ :e | 'repo=' , repo name , ' ERROR: ' , e messageText asString ]);
+			cr ].
 	^ stream contents
 ]
 
@@ -2131,8 +2119,8 @@ PharoMcpServer >> removeClassNamed: aClassName force: forceBoolean [
 		        collect: [ :m | m methodClass name , '>>' , m selector ].
 	subs := class subclasses collect: [ :c | c name ].
 	(forceBoolean not and: [ refs notEmpty or: [ subs notEmpty ] ]) ifTrue: [
-		^ 'ERROR: not removed. subclasses: ' , subs size printString , ' ' , (subs first: (subs size min: 10)) printString
-		  , ' references: ' , refs size printString , ' ' , (refs asArray first: (refs size min: 20)) printString ].
+		^ 'ERROR: not removed. subclasses: ' , subs size printString , ' ' , (', ' join: (subs first: (subs size min: 10)))
+		  , ' references: ' , refs size printString , ' ' , (', ' join: (refs asArray first: (refs size min: 20))) ].
 	self mutateImageDuring: [ class removeFromSystem ].
 	^ 'removed ' , aClassName
 ]
