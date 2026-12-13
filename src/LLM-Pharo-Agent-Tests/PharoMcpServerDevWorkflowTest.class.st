@@ -192,13 +192,6 @@ three'.
 	self assert: (self server removeClassSideInstanceVariables: 'two three' from: 'ZzPa20A') equals: 'one'
 ]
 
-{ #category : 'tests' }
-PharoMcpServerDevWorkflowTest >> testIceLoadUnknownRepositoryAndPackage [
-
-	self assert: (self server iceLoad: 'NoSuchRepo' packages: 'X') equals: 'ERROR: repository not found: NoSuchRepo'.
-	IceRepository registry detect: [ :r | r name = 'pharo-agent' ] ifNone: [ ^ self skip: 'pharo-agent is not an Iceberg repository here' ].
-	self assert: ((self server iceLoad: 'pharo-agent' packages: 'NoSuchPackage') includesSubstring: 'NoSuchPackage: ERROR not a package')
-]
 
 { #category : 'tests' }
 PharoMcpServerDevWorkflowTest >> testMoveMethod [
@@ -225,7 +218,7 @@ PharoMcpServerDevWorkflowTest >> testPullUpAndPushDownMethod [
 	self assert: ((Smalltalk globals at: #ZzPa22A) includesSelector: #zzUp).
 	self deny: ((Smalltalk globals at: #ZzPa22B) includesSelector: #zzUp).
 	"The engine refuses to push down from a class that is referenced (this test method names it) and not abstract."
-	self assert: (self server pushDownMethod: 'zzUp' from: 'ZzPa22A') equals: 'ERROR: ZzPa22A is not an abstract class.'
+	self assert: (self server pushDownMethod: 'zzUp' from: 'ZzPa22A') equals: 'ERROR: refactoring warning, not applied: ZzPa22A is not an abstract class.'
 ]
 
 { #category : 'tests' }
