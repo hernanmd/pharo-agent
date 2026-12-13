@@ -1672,7 +1672,8 @@ PharoMcpServer >> registerToolsOn: aServer [
 	self registerNewToolsOn: aServer.
 	self registerBatchToolsOn: aServer.
 	self registerDevWorkflowToolsOn: aServer.
-	self registerDevWorkflowTools2On: aServer
+	self registerDevWorkflowTools2On: aServer.
+	self registerDevWorkflowTools3On: aServer
 ]
 
 { #category : 'tool registration' }
@@ -2146,15 +2147,26 @@ PharoMcpServer >> renameClass: anOldName to: aNewName [
 
 { #category : 'modification' }
 PharoMcpServer >> renameMethod: aSelector in: aClassName to: aNewSelector [
-	"Rename a method and rewrite its senders. Both selectors must have the same number of arguments."
 
-	| class old new |
+	^ self renameMethod: aSelector in: aClassName to: aNewSelector allImplementors: false
+]
+
+{ #category : 'modification' }
+PharoMcpServer >> renameMethod: aSelector in: aClassName to: aNewSelector allImplementors: allBoolean [
+	"Rename a method and rewrite its senders. Both selectors must have the same number of arguments. The Pharo refactoring renames every implementor of the selector in the image, so unless allBoolean this refuses when another class implements it, and lists them."
+
+	| class old new others |
 	class := self classNamed: aClassName.
 	class ifNil: [ ^ 'ERROR: class not found: ' , aClassName ].
 	old := aSelector trimBoth asSymbol.
 	new := aNewSelector trimBoth asSymbol.
 	old numArgs = new numArgs ifFalse: [ ^ 'ERROR: selectors must have the same number of arguments' ].
 	(class includesSelector: old) ifFalse: [ ^ 'ERROR: selector not found: ' , aSelector ].
+	others := (SystemNavigation default allImplementorsOf: old) reject: [ :m | m methodClass == class ].
+	(others notEmpty and: [ allBoolean not ]) ifTrue: [
+		^ 'ERROR: not renamed. The refactoring renames EVERY implementor of ' , aSelector , ' and rewrites all senders; '
+		  , others size printString , ' other implementors: ' , (', ' join: ((others first: (others size min: 15)) collect: [ :m | m methodClass name , '>>' , m selector ]))
+		  , '. Pass allImplementors true to rename them all.' ].
 	^ self runRefactoring: (ReRenameMethodRefactoring
 			   renameMethod: old
 			   in: class
@@ -2339,18 +2351,20 @@ PharoMcpServer >> registerDevWorkflowToolsOn: aServer [
 
 	aServer addTool: (McpTool
 			 name: 'pharo_rename_method'
-			 description: 'Rename a method and rewrite its senders (Pharo refactoring engine). Both selectors need the same number of arguments.'
+			 description: 'Rename a method and rewrite its senders (Pharo refactoring engine). Both selectors need the same number of arguments. The engine renames EVERY implementor of the selector in the image, so this refuses when another class implements it, unless allImplementors is true.'
 			 inputSchema: (McpSchema
 					  object: {
 							  ('className' -> McpSchema string).
 							  ('selector' -> McpSchema string).
-							  ('newSelector' -> McpSchema string) }
+							  ('newSelector' -> McpSchema string).
+							  ('allImplementors' -> (McpSchema string: 'true to rename every implementor of the selector in the image (default false: refuse when other classes implement it)')) }
 					  required: #( 'className' 'selector' 'newSelector' ))
 			 handler: [ :args |
 				 McpToolResult successText: (self
 						  renameMethod: (args at: 'selector')
 						  in: (args at: 'className')
-						  to: (args at: 'newSelector')) ]).
+						  to: (args at: 'newSelector')
+						  allImplementors: (self booleanFrom: (args at: 'allImplementors' ifAbsent: [ 'false' ]) default: false)) ]).
 
 	aServer addTool: (McpTool
 			 name: 'pharo_rename_instance_variable'
@@ -2496,7 +2510,7 @@ PharoMcpServer >> pullUpMethod: aSelector from: aClassName [
 
 { #category : 'modification' }
 PharoMcpServer >> pushDownMethod: aSelector from: aClassName [
-	"Move a method from a class down to its subclasses (Pharo refactoring engine). The engine refuses unless the class is abstract."
+	"Move a method from a class down to its subclasses (Pharo refactoring engine). The engine refuses when the class is referenced somewhere in the image and is not abstract."
 
 	| class |
 	class := self classNamed: aClassName.
@@ -2602,7 +2616,7 @@ PharoMcpServer >> registerDevWorkflowTools2On: aServer [
 
 	aServer addTool: (McpTool
 			 name: 'pharo_push_down_method'
-			 description: 'Move a method from a class down to its subclasses (Pharo refactoring engine). Refuses unless the class is abstract.'
+			 description: 'Move a method from a class down to its subclasses (Pharo refactoring engine). The engine refuses when the class is referenced somewhere in the image and is not abstract.'
 			 inputSchema: (McpSchema
 					  object: {
 							  ('className' -> McpSchema string).
@@ -2651,4 +2665,50 @@ PharoMcpServer >> registerDevWorkflowTools2On: aServer [
 				 McpToolResult successText: (self
 						  iceLoad: (args at: 'repositoryName')
 						  packages: (args at: 'packages')) ])
+]
+
+{ #category : 'iceberg' }
+PharoMcpServer >> iceSafeCommit: aRepositoryName message: aMessage [
+	"Commit every image change of the repository on its CURRENT branch. Refuses on a detached working copy, on the branches dev, main and master, and when there is nothing to commit. Answers the short commit id and the number of changed definitions. Use pharo_ice_diff first: everything it lists is committed."
+
+	| repo branchName diff count commit |
+	repo := self iceRepositoryNamed: aRepositoryName.
+	repo ifNil: [ ^ 'ERROR: repository not found: ' , aRepositoryName ].
+	aMessage trimBoth isEmpty ifTrue: [ ^ 'ERROR: empty commit message' ].
+	repo workingCopy isDetached ifTrue: [ ^ 'ERROR: detached working copy; run pharo_ice_refresh first' ].
+	branchName := repo branch name.
+	(#( 'dev' 'main' 'master' ) includes: branchName) ifTrue: [
+		^ 'ERROR: refusing to commit on ' , branchName , '; create a feature branch with the git CLI, then pharo_ice_refresh' ].
+	^ [ diff := repo workingCopyDiff.
+	  count := 0.
+	  diff tree allChildrenDo: [ :node |
+		  ((node value respondsTo: #definition) and: [
+			   node value class name ~= #IceNoModification and: [
+				   node value definition isMethodDefinition or: [ node value definition isClassDefinition ] ] ])
+			  ifTrue: [ count := count + 1 ] ].
+	  count = 0
+		  ifTrue: [ 'ERROR: nothing to commit' ]
+		  ifFalse: [
+			  commit := repo workingCopy commitChanges: diff withMessage: aMessage.
+			  'committed ' , commit shortId , ' on ' , branchName , ' (' , count printString , ' changed definitions)' ] ]
+		  on: Error
+		  do: [ :e | 'ERROR: ' , e class name , ' ' , e messageText asString ]
+]
+
+{ #category : 'tool registration' }
+PharoMcpServer >> registerDevWorkflowTools3On: aServer [
+	"A guarded Iceberg commit for the image-first loop. The general Iceberg tool groups stay unregistered."
+
+	aServer addTool: (McpTool
+			 name: 'pharo_ice_safe_commit'
+			 description: 'Commit every image change of the repository on its current branch (Iceberg writes the Tonel). Refuses on a detached working copy, on dev, main or master, and when there is nothing to commit. Call pharo_ice_diff first: everything it lists is committed.'
+			 inputSchema: (McpSchema
+					  object: {
+							  ('repositoryName' -> McpSchema string).
+							  ('message' -> McpSchema string) }
+					  required: #( 'repositoryName' 'message' ))
+			 handler: [ :args |
+				 McpToolResult successText: (self
+						  iceSafeCommit: (args at: 'repositoryName')
+						  message: (args at: 'message')) ])
 ]

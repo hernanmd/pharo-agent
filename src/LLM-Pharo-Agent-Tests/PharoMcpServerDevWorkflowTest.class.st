@@ -232,6 +232,32 @@ PharoMcpServerDevWorkflowTest >> testPullUpAndPushDownMethod [
 	self assert: (self server pullUpMethod: 'zzUp' from: 'ZzPa22B') equals: 'ok'.
 	self assert: ((Smalltalk globals at: #ZzPa22A) includesSelector: #zzUp).
 	self deny: ((Smalltalk globals at: #ZzPa22B) includesSelector: #zzUp).
-	"The refactoring engine only pushes down from an abstract class."
+	"The engine refuses to push down from a class that is referenced (this test method names it) and not abstract."
 	self assert: (self server pushDownMethod: 'zzUp' from: 'ZzPa22A') equals: 'ERROR: ZzPa22A is not an abstract class.'
+]
+
+{ #category : 'tests' }
+PharoMcpServerDevWorkflowTest >> testRenameMethodRefusesWhenOtherClassesImplementIt [
+	| a b result |
+	a := self makeScratchClass: #ZzPa30A slots: #(  ).
+	b := self makeScratchClass: #ZzPa30B slots: #(  ).
+	a compile: 'zzShared ^ 1' classified: 'test'.
+	b compile: 'zzShared ^ 2' classified: 'test'.
+	result := self server renameMethod: 'zzShared' in: 'ZzPa30A' to: 'zzRenamed'.
+	self assert: (result beginsWith: 'ERROR: not renamed').
+	self assert: (result includesSubstring: 'ZzPa30B>>zzShared').
+	self assert: (a includesSelector: #zzShared).
+	self assert: (self server renameMethod: 'zzShared' in: 'ZzPa30A' to: 'zzRenamed' allImplementors: true) equals: 'ok'.
+	self assert: (a includesSelector: #zzRenamed).
+	self assert: (b includesSelector: #zzRenamed)
+]
+
+{ #category : 'tests' }
+PharoMcpServerDevWorkflowTest >> testSafeCommitRefusals [
+	| repo |
+	self assert: (self server iceSafeCommit: 'NoSuchRepo' message: 'x') equals: 'ERROR: repository not found: NoSuchRepo'.
+	repo := IceRepository registry detect: [ :r | r name = 'pharo-agent' ] ifNone: [ ^ self skip: 'pharo-agent is not an Iceberg repository here' ].
+	self assert: (self server iceSafeCommit: 'pharo-agent' message: '  ') equals: 'ERROR: empty commit message'.
+	(#( 'dev' 'main' 'master' ) includes: repo branch name)
+		ifTrue: [ self assert: ((self server iceSafeCommit: 'pharo-agent' message: 'x') beginsWith: 'ERROR: refusing to commit on') ]
 ]
