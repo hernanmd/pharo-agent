@@ -271,3 +271,14 @@ PharoMcpServerDevWorkflowTest >> testCompileWarnsOnUndeclaredVariable [
 	result := self server compileMethodSource: 'zzFine ^ 1' forClassNamed: 'ZzPa31A' protocol: 'test' classSide: false.
 	self deny: (result includesSubstring: 'WARNING')
 ]
+
+{ #category : 'tests' }
+PharoMcpServerDevWorkflowTest >> testSideClassMeansClassSide [
+	| class |
+	class := self makeScratchClass: #ZzPa32A slots: #(  ).
+	self assert: (self server booleanFrom: 'class' default: false).
+	self deny: (self server booleanFrom: 'instance' default: true).
+	self server compileMethodSource: 'zzMeta ^ 1' forClassNamed: 'ZzPa32A' protocol: 'test' classSide: (self server booleanFrom: 'class' default: false).
+	self assert: (class classSide includesSelector: #zzMeta).
+	self deny: (class includesSelector: #zzMeta)
+]

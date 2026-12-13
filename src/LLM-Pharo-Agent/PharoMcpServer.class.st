@@ -167,8 +167,9 @@ PharoMcpServer >> booleanFrom: anObject default: aBoolean [
 	(anObject isString or: [ anObject respondsTo: #asString ]) ifTrue: [
 		| value |
 		value := anObject asString trimBoth asLowercase.
-		(#( 'true' 'yes' '1' ) includes: value) ifTrue: [ ^ true ].
-		(#( 'false' 'no' '0' ) includes: value) ifTrue: [ ^ false ] ].
+		"'class' and 'instance' are the values of the side arguments: without them side: 'class' fell back to the default and compiled on the instance side."
+		(#( 'true' 'yes' '1' 'class' ) includes: value) ifTrue: [ ^ true ].
+		(#( 'false' 'no' '0' 'instance' ) includes: value) ifTrue: [ ^ false ] ].
 	^ aBoolean
 ]
 
