@@ -163,13 +163,12 @@ PharoMcpServer >> booleanAsText: aBoolean [
 PharoMcpServer >> booleanFrom: anObject default: aBoolean [
 
 	anObject ifNil: [ ^ aBoolean ].
-	anObject class = Boolean ifTrue: [ ^ anObject ].
+	(anObject isKindOf: Boolean) ifTrue: [ ^ anObject ].
 	(anObject isString or: [ anObject respondsTo: #asString ]) ifTrue: [
 		| value |
 		value := anObject asString trimBoth asLowercase.
-		"'class' and 'instance' are the values of the side arguments: without them side: 'class' fell back to the default and compiled on the instance side."
-		(#( 'true' 'yes' '1' 'class' ) includes: value) ifTrue: [ ^ true ].
-		(#( 'false' 'no' '0' 'instance' ) includes: value) ifTrue: [ ^ false ] ].
+		(#( 'true' 'yes' '1' ) includes: value) ifTrue: [ ^ true ].
+		(#( 'false' 'no' '0' ) includes: value) ifTrue: [ ^ false ] ].
 	^ aBoolean
 ]
 
@@ -813,7 +812,7 @@ PharoMcpServer >> protocolNamesOf: aClassName side: sideString [
 	| behavior |
 	behavior := self
 		            behaviorNamed: aClassName
-		            classSide: (self booleanFrom: sideString default: false).
+		            classSide: (self classSideFrom: sideString).
 	behavior ifNil: [ ^ 'ERROR: class not found: ' , aClassName ].
 	^ self stringsAsLines: behavior protocolNames asSortedCollection
 ]
@@ -843,14 +842,14 @@ PharoMcpServer >> registerBasicToolsOn: aServer [
 				('selector' -> (McpSchema string: 'The method selector, used to validate after compilation')).
 				('sourceCode' -> McpSchema string).
 				('protocol' -> (McpSchema string: 'Optional protocol/category name')).
-				('side' -> (McpSchema string: 'instance (default) or class'))}
+				('side' -> (McpSchema enum: #( 'instance' 'class' )))}
 			required: #('className' 'selector' 'sourceCode'))
 		handler: [:args |
 			McpToolResult successText: (self
 				compileMethodSource: (args at: 'sourceCode')
 				forClassNamed: (args at: 'className')
 				protocol: (args at: 'protocol' ifAbsent: [nil])
-				classSide: (self booleanFrom: (args at: 'side' ifAbsent: ['instance']) default: false))]).
+				classSide: (self classSideFrom: (args at: 'side' ifAbsent: [ nil ])))]).
 
 	"Tool 8: pharo_create_class"
 	aServer addTool: (McpTool
@@ -1568,7 +1567,7 @@ PharoMcpServer >> registerNewToolsOn: aServer [
 		inputSchema: (McpSchema
 			object: {(
 				'className' -> McpSchema string).
-				('direct' -> (McpSchema string: 'true for direct subclasses only, false (default) for all subclasses'))}
+				('direct' -> (McpSchema boolean: 'true for direct subclasses only, false (default) for all subclasses'))}
 			required: #('className'))
 		handler: [:args |
 			McpToolResult successText: (self
@@ -1593,7 +1592,7 @@ PharoMcpServer >> registerNewToolsOn: aServer [
 		inputSchema: (McpSchema
 			object: {(
 				'className' -> McpSchema string).
-				('side' -> (McpSchema string: 'instance (default) or class'))}
+				('side' -> (McpSchema enum: #( 'instance' 'class' )))}
 			required: #('className'))
 		handler: [:args |
 			McpToolResult successText: (self
@@ -2154,11 +2153,14 @@ PharoMcpServer >> removeClassNamed: aClassName force: forceBoolean [
 
 { #category : 'modification' }
 PharoMcpServer >> runRefactoring: aRefactoring [
-	"Execute a refactoring with the Epicea monitor off. Answer 'ok' or an ERROR text carrying the refactoring's own message."
+	"Execute a refactoring with the Epicea monitor off. Answer 'ok', or an ERROR text (an MCP error result) with the
+	 refactoring's own message. A refactoring WARNING (the engine asking for confirmation) is a refusal: nothing is applied."
 
-	^ [ self mutateImageDuring: [ aRefactoring execute ].
-	  'ok' ]
-		  on: RBRefactoringError , RBRefactoringWarning , Error
+	^ [ [ self mutateImageDuring: [ aRefactoring execute ].
+	    'ok' ]
+		    on: RBRefactoringWarning
+		    do: [ :w | 'ERROR: refactoring warning, not applied: ' , w messageText asString ] ]
+		  on: RBRefactoringError , Error
 		  do: [ :e | 'ERROR: ' , e messageText asString ]
 ]
 
@@ -2332,7 +2334,7 @@ PharoMcpServer >> registerDevWorkflowToolsOn: aServer [
 			 name: 'pharo_image_info'
 			 description: 'Answer the role (PHARO_MCP_ROLE), image file, Pharo version, MCP port and the branch, head commit and modified state of every Iceberg repository. Call it before editing to confirm which image you are attached to.'
 			 inputSchema: (McpSchema object: {  } required: #(  ))
-			 handler: [ :args | McpToolResult successText: self imageInfo ]).
+			 handler: [ :args | self toolResult: self imageInfo ]).
 
 	aServer addTool: (McpTool
 			 name: 'pharo_ice_diff'
@@ -2340,7 +2342,7 @@ PharoMcpServer >> registerDevWorkflowToolsOn: aServer [
 			 inputSchema: (McpSchema
 					  object: { ('repositoryName' -> McpSchema string) }
 					  required: #( 'repositoryName' ))
-			 handler: [ :args | McpToolResult successText: (self iceDiffFor: (args at: 'repositoryName')) ]).
+			 handler: [ :args | self toolResult: (self iceDiffFor: (args at: 'repositoryName')) ]).
 
 	aServer addTool: (McpTool
 			 name: 'pharo_ice_refresh'
@@ -2348,44 +2350,44 @@ PharoMcpServer >> registerDevWorkflowToolsOn: aServer [
 			 inputSchema: (McpSchema
 					  object: { ('repositoryName' -> McpSchema string) }
 					  required: #( 'repositoryName' ))
-			 handler: [ :args | McpToolResult successText: (self iceRefresh: (args at: 'repositoryName')) ]).
+			 handler: [ :args | self toolResult: (self iceRefresh: (args at: 'repositoryName')) ]).
 
 	aServer addTool: (McpTool
 			 name: 'pharo_remove_class'
-			 description: 'Remove a class. Refuses when other methods reference it or it has subclasses, unless force is true, and then lists what blocks the removal.'
+			 description: 'Remove a class. Refuses when other methods reference it or it has subclasses, unless force is true, and then lists what blocks the removal. Changes the image with Epicea monitoring off, so there is no automatic undo record.'
 			 inputSchema: (McpSchema
 					  object: {
 							  ('className' -> McpSchema string).
-							  ('force' -> (McpSchema string: 'true to remove despite references or subclasses (default false)')) }
+							  ('force' -> (McpSchema boolean: 'true to remove despite references or subclasses (default false)')) }
 					  required: #( 'className' ))
 			 handler: [ :args |
-				 McpToolResult successText: (self
+				 self toolResult: (self
 						  removeClassNamed: (args at: 'className')
 						  force: (self booleanFrom: (args at: 'force' ifAbsent: [ 'false' ]) default: false)) ]).
 
 	aServer addTool: (McpTool
 			 name: 'pharo_rename_class'
-			 description: 'Rename a class and rewrite every reference to it in method sources (Pharo refactoring engine).'
+			 description: 'Rename a class and rewrite every reference to it in method sources (Pharo refactoring engine). Changes the image with Epicea monitoring off, so there is no automatic undo record.'
 			 inputSchema: (McpSchema
 					  object: {
 							  ('className' -> McpSchema string).
 							  ('newName' -> McpSchema string) }
 					  required: #( 'className' 'newName' ))
 			 handler: [ :args |
-				 McpToolResult successText: (self renameClass: (args at: 'className') to: (args at: 'newName')) ]).
+				 self toolResult: (self renameClass: (args at: 'className') to: (args at: 'newName')) ]).
 
 	aServer addTool: (McpTool
 			 name: 'pharo_rename_method'
-			 description: 'Rename a method and rewrite its senders (Pharo refactoring engine). Both selectors need the same number of arguments. The engine renames EVERY implementor of the selector in the image, so this refuses when another class implements it, unless allImplementors is true.'
+			 description: 'Rename a method and rewrite its senders (Pharo refactoring engine). Both selectors need the same number of arguments. The engine renames EVERY implementor of the selector in the image, so this refuses when another class implements it, unless allImplementors is true. Changes the image with Epicea monitoring off, so there is no automatic undo record.'
 			 inputSchema: (McpSchema
 					  object: {
 							  ('className' -> McpSchema string).
 							  ('selector' -> McpSchema string).
 							  ('newSelector' -> McpSchema string).
-							  ('allImplementors' -> (McpSchema string: 'true to rename every implementor of the selector in the image (default false: refuse when other classes implement it)')) }
+							  ('allImplementors' -> (McpSchema boolean: 'true to rename every implementor of the selector in the image (default false: refuse when other classes implement it)')) }
 					  required: #( 'className' 'selector' 'newSelector' ))
 			 handler: [ :args |
-				 McpToolResult successText: (self
+				 self toolResult: (self
 						  renameMethod: (args at: 'selector')
 						  in: (args at: 'className')
 						  to: (args at: 'newSelector')
@@ -2393,7 +2395,7 @@ PharoMcpServer >> registerDevWorkflowToolsOn: aServer [
 
 	aServer addTool: (McpTool
 			 name: 'pharo_rename_instance_variable'
-			 description: 'Rename an instance variable and rewrite the methods that use it (Pharo refactoring engine).'
+			 description: 'Rename an instance variable and rewrite the methods that use it (Pharo refactoring engine). Changes the image with Epicea monitoring off, so there is no automatic undo record.'
 			 inputSchema: (McpSchema
 					  object: {
 							  ('className' -> McpSchema string).
@@ -2401,75 +2403,75 @@ PharoMcpServer >> registerDevWorkflowToolsOn: aServer [
 							  ('newName' -> McpSchema string) }
 					  required: #( 'className' 'instanceVariable' 'newName' ))
 			 handler: [ :args |
-				 McpToolResult successText: (self
+				 self toolResult: (self
 						  renameInstanceVariable: (args at: 'instanceVariable')
 						  to: (args at: 'newName')
 						  in: (args at: 'className')) ]).
 
 	aServer addTool: (McpTool
 			 name: 'pharo_recategorize_method'
-			 description: 'Move a method to another protocol of the same class. Optionally class side.'
+			 description: 'Move a method to another protocol of the same class. Optionally class side. Changes the image with Epicea monitoring off, so there is no automatic undo record.'
 			 inputSchema: (McpSchema
 					  object: {
 							  ('className' -> McpSchema string).
 							  ('selector' -> McpSchema string).
 							  ('protocol' -> McpSchema string).
-							  ('side' -> (McpSchema string: 'instance (default) or class')) }
+							  ('side' -> (McpSchema enum: #( 'instance' 'class' ))) }
 					  required: #( 'className' 'selector' 'protocol' ))
 			 handler: [ :args |
-				 McpToolResult successText: (self
+				 self toolResult: (self
 						  recategorizeMethod: (args at: 'selector')
 						  in: (args at: 'className')
 						  protocol: (args at: 'protocol')
-						  classSide: (self booleanFrom: (args at: 'side' ifAbsent: [ 'instance' ]) default: false)) ]).
+						  classSide: (self classSideFrom: (args at: 'side' ifAbsent: [ nil ]))) ]).
 
 	aServer addTool: (McpTool
 			 name: 'pharo_set_class_comment'
-			 description: 'Set the comment of a class.'
+			 description: 'Set the comment of a class. Changes the image with Epicea monitoring off, so there is no automatic undo record.'
 			 inputSchema: (McpSchema
 					  object: {
 							  ('className' -> McpSchema string).
 							  ('comment' -> McpSchema string) }
 					  required: #( 'className' 'comment' ))
 			 handler: [ :args |
-				 McpToolResult successText: (self setCommentOf: (args at: 'className') to: (args at: 'comment')) ]).
+				 self toolResult: (self setCommentOf: (args at: 'className') to: (args at: 'comment')) ]).
 
 	aServer addTool: (McpTool
 			 name: 'pharo_set_superclass'
-			 description: 'Reinstall a class under a new superclass, preserving its methods.'
+			 description: 'Reinstall a class under a new superclass, preserving its methods. Changes the image with Epicea monitoring off, so there is no automatic undo record.'
 			 inputSchema: (McpSchema
 					  object: {
 							  ('className' -> McpSchema string).
 							  ('superclassName' -> McpSchema string) }
 					  required: #( 'className' 'superclassName' ))
 			 handler: [ :args |
-				 McpToolResult successText: (self
+				 self toolResult: (self
 						  setSuperclassOf: (args at: 'className')
 						  to: (args at: 'superclassName')) ]).
 
 	aServer addTool: (McpTool
 			 name: 'pharo_add_class_variables'
-			 description: 'Add class variables to a class (comma or space separated). Names already present are skipped. Answers the class variable names.'
+			 description: 'Add class variables to a class (comma or space separated). Names already present are skipped. Answers the class variable names. Changes the image with Epicea monitoring off, so there is no automatic undo record.'
 			 inputSchema: (McpSchema
 					  object: {
 							  ('className' -> McpSchema string).
 							  ('classVariables' -> McpSchema string) }
 					  required: #( 'className' 'classVariables' ))
 			 handler: [ :args |
-				 McpToolResult successText: (self
+				 self toolResult: (self
 						  addClassVariables: (args at: 'classVariables')
 						  to: (args at: 'className')) ]).
 
 	aServer addTool: (McpTool
 			 name: 'pharo_remove_class_variables'
-			 description: 'Remove class variables from a class (comma or space separated). Refuses a variable that methods still reference. Answers the remaining class variable names.'
+			 description: 'Remove class variables from a class (comma or space separated). Refuses a variable that methods still reference. Answers the remaining class variable names. Changes the image with Epicea monitoring off, so there is no automatic undo record.'
 			 inputSchema: (McpSchema
 					  object: {
 							  ('className' -> McpSchema string).
 							  ('classVariables' -> McpSchema string) }
 					  required: #( 'className' 'classVariables' ))
 			 handler: [ :args |
-				 McpToolResult successText: (self
+				 self toolResult: (self
 						  removeClassVariables: (args at: 'classVariables')
 						  from: (args at: 'className')) ]).
 
@@ -2482,7 +2484,7 @@ PharoMcpServer >> registerDevWorkflowToolsOn: aServer [
 							  ('instanceVariable' -> McpSchema string) }
 					  required: #( 'className' 'instanceVariable' ))
 			 handler: [ :args |
-				 McpToolResult successText: (self
+				 self toolResult: (self
 						  instVarReferencesIn: (args at: 'className')
 						  named: (args at: 'instanceVariable')) ]).
 
@@ -2495,7 +2497,7 @@ PharoMcpServer >> registerDevWorkflowToolsOn: aServer [
 							  ('name' -> McpSchema string) }
 					  required: #( 'className' 'name' ))
 			 handler: [ :args |
-				 McpToolResult successText: (self
+				 self toolResult: (self
 						  bindingReferencesIn: (args at: 'className')
 						  named: (args at: 'name')) ])
 ]
@@ -2584,27 +2586,8 @@ PharoMcpServer >> removeClassSideInstanceVariables: aNameList from: aClassName [
 
 { #category : 'iceberg' }
 PharoMcpServer >> iceLoad: aRepositoryName packages: aPackageList [
-	"Load the committed definitions (head commit) of the named packages of the repository into the image, in the order given, then recompute the dirty packages. Use it after the git CLI changed the branch (pull, rebase, switch) and pharo_ice_refresh re-anchored the working copy. Answers one line per package with the number of definitions loaded and the failures. A definition that fails does not stop the others."
 
-	| repo commit lines |
-	repo := self iceRepositoryNamed: aRepositoryName.
-	repo ifNil: [ ^ 'ERROR: repository not found: ' , aRepositoryName ].
-	commit := repo headCommit.
-	lines := OrderedCollection new.
-	(self normalizedNamesFrom: aPackageList) do: [ :pn | | pkg failed count |
-		pkg := repo workingCopy packages detect: [ :p | p name = pn ] ifNone: [ nil ].
-		pkg ifNil: [ lines add: pn , ': ERROR not a package of ' , aRepositoryName ] ifNotNil: [
-			failed := OrderedCollection new.
-			count := 0.
-			(commit snapshotFor: pkg) definitions do: [ :def |
-				[ self mutateImageDuring: [ def load ].
-				  count := count + 1 ]
-					on: Error
-					do: [ :e | failed add: def printString , ' ' , e messageText asString ] ].
-			lines add: pn , ': loaded ' , count printString , ', failed ' , failed size printString
-				, (failed isEmpty ifTrue: [ '' ] ifFalse: [ ' ' , (failed first: (failed size min: 5)) printString ]) ] ].
-	repo workingCopy forceCalculateDirtyPackages.
-	^ self stringsAsLines: lines
+	^ self iceLoad: aRepositoryName packages: aPackageList overwrite: false
 ]
 
 { #category : 'tool registration' }
@@ -2613,7 +2596,7 @@ PharoMcpServer >> registerDevWorkflowTools2On: aServer [
 
 	aServer addTool: (McpTool
 			 name: 'pharo_move_method'
-			 description: 'Copy a method (source and protocol) to another class and remove it from the original. Refuses when the target defines the selector. Senders are not rewritten; the answer gives the number of methods that send the selector.'
+			 description: 'Copy a method (source and protocol) to another class and remove it from the original. Refuses when the target defines the selector. Senders are not rewritten; the answer gives the number of methods that send the selector. Changes the image with Epicea monitoring off, so there is no automatic undo record.'
 			 inputSchema: (McpSchema
 					  object: {
 							  ('className' -> McpSchema string).
@@ -2621,89 +2604,220 @@ PharoMcpServer >> registerDevWorkflowTools2On: aServer [
 							  ('targetClassName' -> McpSchema string) }
 					  required: #( 'className' 'selector' 'targetClassName' ))
 			 handler: [ :args |
-				 McpToolResult successText: (self
+				 self toolResult: (self
 						  moveMethod: (args at: 'selector')
 						  from: (args at: 'className')
 						  to: (args at: 'targetClassName')) ]).
 
 	aServer addTool: (McpTool
 			 name: 'pharo_pull_up_method'
-			 description: 'Move a method from a class to its superclass (Pharo refactoring engine).'
+			 description: 'Move a method from a class to its superclass (Pharo refactoring engine). Changes the image with Epicea monitoring off, so there is no automatic undo record.'
 			 inputSchema: (McpSchema
 					  object: {
 							  ('className' -> McpSchema string).
 							  ('selector' -> McpSchema string) }
 					  required: #( 'className' 'selector' ))
 			 handler: [ :args |
-				 McpToolResult successText: (self
+				 self toolResult: (self
 						  pullUpMethod: (args at: 'selector')
 						  from: (args at: 'className')) ]).
 
 	aServer addTool: (McpTool
 			 name: 'pharo_push_down_method'
-			 description: 'Move a method from a class down to its subclasses (Pharo refactoring engine). The engine refuses when the class is referenced somewhere in the image and is not abstract.'
+			 description: 'Move a method from a class down to its subclasses (Pharo refactoring engine). The engine refuses when the class is referenced somewhere in the image and is not abstract. Changes the image with Epicea monitoring off, so there is no automatic undo record.'
 			 inputSchema: (McpSchema
 					  object: {
 							  ('className' -> McpSchema string).
 							  ('selector' -> McpSchema string) }
 					  required: #( 'className' 'selector' ))
 			 handler: [ :args |
-				 McpToolResult successText: (self
+				 self toolResult: (self
 						  pushDownMethod: (args at: 'selector')
 						  from: (args at: 'className')) ]).
 
 	aServer addTool: (McpTool
 			 name: 'pharo_add_class_side_instance_variables'
-			 description: 'Add class-side instance variables to a class (comma or space separated). Names already present are skipped. Answers the class-side instance variable names.'
+			 description: 'Add class-side instance variables to a class (comma or space separated). Names already present are skipped. Answers the class-side instance variable names. Changes the image with Epicea monitoring off, so there is no automatic undo record.'
 			 inputSchema: (McpSchema
 					  object: {
 							  ('className' -> McpSchema string).
 							  ('instanceVariables' -> McpSchema string) }
 					  required: #( 'className' 'instanceVariables' ))
 			 handler: [ :args |
-				 McpToolResult successText: (self
+				 self toolResult: (self
 						  addClassSideInstanceVariables: (args at: 'instanceVariables')
 						  to: (args at: 'className')) ]).
 
 	aServer addTool: (McpTool
 			 name: 'pharo_remove_class_side_instance_variables'
-			 description: 'Remove class-side instance variables from a class (comma or space separated). Refuses a variable that class-side methods still use. Answers the remaining names.'
+			 description: 'Remove class-side instance variables from a class (comma or space separated). Refuses a variable that class-side methods still use. Answers the remaining names. Changes the image with Epicea monitoring off, so there is no automatic undo record.'
 			 inputSchema: (McpSchema
 					  object: {
 							  ('className' -> McpSchema string).
 							  ('instanceVariables' -> McpSchema string) }
 					  required: #( 'className' 'instanceVariables' ))
 			 handler: [ :args |
-				 McpToolResult successText: (self
+				 self toolResult: (self
 						  removeClassSideInstanceVariables: (args at: 'instanceVariables')
 						  from: (args at: 'className')) ]).
 
 	aServer addTool: (McpTool
 			 name: 'pharo_ice_load'
-			 description: 'Load the committed definitions (head commit) of the named packages into the image, in the order given. Use after the git CLI changed the branch and pharo_ice_refresh re-anchored the working copy. Answers one line per package with loaded and failed counts. Loading some packages one at a time can hang (see the SmtIR notes); give dependency order.'
+			 description: 'Load the committed definitions (head commit) of the named packages into the image, in the order given. Use after the git CLI changed the branch and pharo_ice_refresh re-anchored the working copy. Answers one line per package with loaded and failed counts. In a project whose packages register with each other at load time, loading one package alone can fail or hang: give the packages in dependency order. Changes the image with Epicea monitoring off, so there is no automatic undo record.'
 			 inputSchema: (McpSchema
 					  object: {
 							  ('repositoryName' -> McpSchema string).
-							  ('packages' -> (McpSchema string: 'Comma or space-separated package names, in load order')) }
+							  ('packages' -> (McpSchema string: 'Comma or space-separated package names, in load order')).
+							  ('overwrite' -> (McpSchema boolean: 'true to replace in-image definitions that differ from the commit (default false: refuse and list them)')) }
 					  required: #( 'repositoryName' 'packages' ))
 			 handler: [ :args |
-				 McpToolResult successText: (self
+				 self toolResult: (self
 						  iceLoad: (args at: 'repositoryName')
-						  packages: (args at: 'packages')) ])
+						  packages: (args at: 'packages')
+						  overwrite: (self booleanFrom: (args at: 'overwrite' ifAbsent: [ false ]) default: false)) ])
 ]
 
 { #category : 'iceberg' }
 PharoMcpServer >> iceSafeCommit: aRepositoryName message: aMessage [
-	"Commit every image change of the repository on its CURRENT branch. Refuses on a detached working copy, on the branches dev, main and master, and when there is nothing to commit. Answers the short commit id and the number of changed definitions. Use pharo_ice_diff first: everything it lists is committed."
+
+	^ self iceSafeCommit: aRepositoryName message: aMessage branch: nil allowProtectedBranch: false
+]
+
+{ #category : 'tool registration' }
+PharoMcpServer >> registerDevWorkflowTools3On: aServer [
+	"A guarded Iceberg commit for the image-first loop. The general Iceberg tool groups stay unregistered."
+
+	aServer addTool: (McpTool
+			 name: 'pharo_ice_safe_commit'
+			 description: 'Commit every difference between the image and the head commit (a full diff over every package; Iceberg writes the Tonel). You must name the branch: refuses when it is not the current branch, on dev, main, master or patch unless allowProtectedBranch is true, on a detached working copy, and when there is nothing to commit. Call pharo_ice_diff first: exactly what it lists is committed.'
+			 inputSchema: (McpSchema
+					  object: {
+							  ('repositoryName' -> McpSchema string).
+							  ('message' -> McpSchema string).
+							  ('branch' -> (McpSchema string: 'The branch you mean to commit on; must be the current branch')).
+							  ('allowProtectedBranch' -> (McpSchema boolean: 'true to allow a commit on dev, main, master or patch (default false)')) }
+					  required: #( 'repositoryName' 'message' 'branch' ))
+			 handler: [ :args |
+				 self toolResult: (self
+						  iceSafeCommit: (args at: 'repositoryName')
+						  message: (args at: 'message')
+						  branch: (args at: 'branch' ifAbsent: [ nil ])
+						  allowProtectedBranch: (self booleanFrom: (args at: 'allowProtectedBranch' ifAbsent: [ false ]) default: false)) ])
+]
+
+{ #category : 'iceberg' }
+PharoMcpServer >> iceFullDiffFor: aRepository [
+	"The diff between the image and the head commit over EVERY package. IceRepository>>workingCopyDiff covers only the
+	 packages Iceberg already flags as modified, so a class that is in git but never loaded into the image (no flag set) is
+	 invisible to it, and so to a commit built from it (ir_dev #85). A full diff costs a few seconds on a large repository."
+
+	^ IceDiff new
+		  sourceVersion: aRepository workingCopy;
+		  targetVersion: aRepository headCommit;
+		  buildFull;
+		  yourself
+]
+
+{ #category : 'iceberg' }
+PharoMcpServer >> iceLoad: aRepositoryName packages: aPackageList overwrite: overwriteBoolean [
+	"Load the head-commit definitions of the named packages into the image, in the order given, then recompute the dirty
+	 packages. Use it after the git CLI changed the branch and pharo_ice_refresh re-anchored the working copy.
+	 Refuses (and loads nothing) when a package is not in the repository or not in the head commit, and, unless
+	 overwriteBoolean, when the image has definitions of those packages that differ from the commit, because the load
+	 would replace them; it lists them. Answers one line per package; any failed definition makes the answer an error."
+
+	| repo commit names problems changed lines anyFailed |
+	repo := self iceRepositoryNamed: aRepositoryName.
+	repo ifNil: [ ^ 'ERROR: repository not found: ' , aRepositoryName ].
+	commit := repo headCommit.
+	names := self normalizedNamesFrom: aPackageList.
+	names isEmpty ifTrue: [ ^ 'ERROR: no package named' ].
+	problems := OrderedCollection new.
+	names do: [ :pn |
+		(repo workingCopy packages anySatisfy: [ :p | p name = pn ])
+			ifFalse: [ problems add: pn , ' is not a package of ' , aRepositoryName ]
+			ifTrue: [
+				(commit packages anySatisfy: [ :p | p name = pn ])
+					ifFalse: [ problems add: pn , ' is not in commit ' , commit shortId ] ] ].
+	problems ifNotEmpty: [ ^ 'ERROR: nothing loaded. ' , ('; ' join: problems) ].
+	overwriteBoolean ifFalse: [
+		changed := self modifiedDefinitionsIn: repo packages: names.
+		changed ifNotEmpty: [
+			^ 'ERROR: nothing loaded. ' , changed size printString , ' definitions in the image differ from commit ' , commit shortId
+			  , ' and would be overwritten: ' , (', ' join: (changed first: (changed size min: 15)))
+			  , '. Pass overwrite true to load anyway.' ] ].
+	lines := OrderedCollection new.
+	anyFailed := false.
+	names do: [ :pn | | pkg snapshot failed count |
+		pkg := repo workingCopy packages detect: [ :p | p name = pn ].
+		snapshot := commit snapshotFor: pkg.
+		snapshot definitions isEmpty
+			ifTrue: [ anyFailed := true. lines add: pn , ': FAILED, the commit snapshot is empty' ]
+			ifFalse: [
+				failed := OrderedCollection new.
+				count := 0.
+				snapshot definitions do: [ :def |
+					[ self mutateImageDuring: [ def load ].
+					  count := count + 1 ]
+						on: Error
+						do: [ :e | failed add: def printString , ' ' , e messageText asString ] ].
+				failed ifNotEmpty: [ anyFailed := true ].
+				lines add: pn , ': loaded ' , count printString , ', failed ' , failed size printString
+					, (failed isEmpty ifTrue: [ '' ] ifFalse: [ ' ' , (failed first: (failed size min: 5)) printString ]) ] ].
+	repo workingCopy forceCalculateDirtyPackages.
+	^ (anyFailed ifTrue: [ 'ERROR: load incomplete' , String cr ] ifFalse: [ '' ]) , (self stringsAsLines: lines)
+]
+
+{ #category : 'iceberg' }
+PharoMcpServer >> modifiedDefinitionsIn: aRepository packages: packageNames [
+	"Class>>selector (or 'class X') of every definition of the named packages that exists both in the image and in the head
+	 commit with different source: what loading the commit would overwrite. Additions and removals are not overwrites."
+
+	| result |
+	result := OrderedCollection new.
+	(self iceFullDiffFor: aRepository) tree allChildrenDo: [ :node | | op def pkgNode |
+		op := node value.
+		((op respondsTo: #definition) and: [ op class name = #IceModification ]) ifTrue: [
+			def := op definition.
+			(def isMethodDefinition or: [ def isClassDefinition ]) ifTrue: [
+				pkgNode := node.
+				[ pkgNode notNil and: [ (pkgNode value respondsTo: #definition) not or: [ pkgNode value definition isPackageDefinition not ] ] ]
+					whileTrue: [ pkgNode := pkgNode parent ].
+				(pkgNode notNil and: [ packageNames includes: pkgNode key asString ]) ifTrue: [
+					result add: (def isMethodDefinition
+						 ifTrue: [ node parent key asString , '>>' , node key asString ]
+						 ifFalse: [ 'class ' , node key asString ]) ] ] ] ].
+	^ result asArray
+]
+
+{ #category : 'iceberg' }
+PharoMcpServer >> protectedBranchNames [
+	"Branches pharo_ice_safe_commit refuses unless allowProtectedBranch is true: integration and release branches."
+
+	^ #( 'dev' 'main' 'master' 'patch' )
+]
+
+{ #category : 'iceberg' }
+PharoMcpServer >> iceSafeCommit: aRepositoryName message: aMessage branch: aBranchName allowProtectedBranch: allowBoolean [
+	"Commit every difference between the image and the head commit (a full diff over every package: exactly what
+	 pharo_ice_diff lists, and the count reported is the count committed). The caller must name the branch it means to
+	 commit on: refuses when that is not the current branch, on a protected branch (#protectedBranchNames) unless
+	 allowBoolean, on a detached working copy, with an empty message and when there is nothing to commit. Every refusal is
+	 an ERROR answer (an MCP error result)."
 
 	| repo branchName diff count commit |
 	repo := self iceRepositoryNamed: aRepositoryName.
 	repo ifNil: [ ^ 'ERROR: repository not found: ' , aRepositoryName ].
-	aMessage trimBoth isEmpty ifTrue: [ ^ 'ERROR: empty commit message' ].
+	(aMessage isNil or: [ aMessage trimBoth isEmpty ]) ifTrue: [ ^ 'ERROR: empty commit message' ].
 	repo workingCopy isDetached ifTrue: [ ^ 'ERROR: detached working copy; run pharo_ice_refresh first' ].
 	branchName := repo branch name.
-	(#( 'dev' 'main' 'master' ) includes: branchName) ifTrue: [
-		^ 'ERROR: refusing to commit on ' , branchName , '; create a feature branch with the git CLI, then pharo_ice_refresh' ].
+	(aBranchName isNil or: [ aBranchName trimBoth isEmpty ]) ifTrue: [
+		^ 'ERROR: name the branch to commit on (the current branch is ' , branchName , ')' ].
+	aBranchName trimBoth = branchName ifFalse: [
+		^ 'ERROR: the current branch is ' , branchName , ', not ' , aBranchName trimBoth , '; nothing committed' ].
+	((self protectedBranchNames includes: branchName) and: [ allowBoolean not ]) ifTrue: [
+		^ 'ERROR: refusing to commit on ' , branchName
+		  , ' (protected); create a feature branch with the git CLI and pharo_ice_refresh, or pass allowProtectedBranch true' ].
 	^ [ diff := self iceFullDiffFor: repo.
 	  count := 0.
 	  diff tree allChildrenDo: [ :node |
@@ -2721,32 +2835,20 @@ PharoMcpServer >> iceSafeCommit: aRepositoryName message: aMessage [
 ]
 
 { #category : 'tool registration' }
-PharoMcpServer >> registerDevWorkflowTools3On: aServer [
-	"A guarded Iceberg commit for the image-first loop. The general Iceberg tool groups stay unregistered."
+PharoMcpServer >> toolResult: aString [
+	"The MCP result for a dev-workflow tool's answer: an error result (isError true) when the answer starts with ERROR,
+	 so clients, retries and telemetry can tell a failure or a refusal from a success."
 
-	aServer addTool: (McpTool
-			 name: 'pharo_ice_safe_commit'
-			 description: 'Commit every image change of the repository on its current branch (Iceberg writes the Tonel). Refuses on a detached working copy, on dev, main or master, and when there is nothing to commit. Call pharo_ice_diff first: everything it lists is committed.'
-			 inputSchema: (McpSchema
-					  object: {
-							  ('repositoryName' -> McpSchema string).
-							  ('message' -> McpSchema string) }
-					  required: #( 'repositoryName' 'message' ))
-			 handler: [ :args |
-				 McpToolResult successText: (self
-						  iceSafeCommit: (args at: 'repositoryName')
-						  message: (args at: 'message')) ])
+	^ (aString isString and: [ aString beginsWith: 'ERROR' ])
+		  ifTrue: [ McpToolResult errorText: aString ]
+		  ifFalse: [ McpToolResult successText: aString asString ]
 ]
 
-{ #category : 'iceberg' }
-PharoMcpServer >> iceFullDiffFor: aRepository [
-	"The diff between the image and the head commit over EVERY package. IceRepository>>workingCopyDiff covers only the
-	 packages Iceberg already flags as modified, so a class that is in git but never loaded into the image (no flag set) is
-	 invisible to it, and so to a commit built from it (ir_dev #85). A full diff costs a few seconds on a large repository."
+{ #category : 'private' }
+PharoMcpServer >> classSideFrom: anObject [
+	"The side argument of a tool: true for 'class', false for 'instance' or when absent. A Boolean is taken as is."
 
-	^ IceDiff new
-		  sourceVersion: aRepository workingCopy;
-		  targetVersion: aRepository headCommit;
-		  buildFull;
-		  yourself
+	anObject ifNil: [ ^ false ].
+	(anObject isKindOf: Boolean) ifTrue: [ ^ anObject ].
+	^ anObject asString trimBoth asLowercase = 'class'
 ]
