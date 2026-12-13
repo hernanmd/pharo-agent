@@ -1671,7 +1671,8 @@ PharoMcpServer >> registerToolsOn: aServer [
 	self registerInstanceVariableToolsOn: aServer.
 	self registerNewToolsOn: aServer.
 	self registerBatchToolsOn: aServer.
-	self registerDevWorkflowToolsOn: aServer
+	self registerDevWorkflowToolsOn: aServer.
+	self registerDevWorkflowTools2On: aServer
 ]
 
 { #category : 'tool registration' }
@@ -2458,4 +2459,196 @@ PharoMcpServer >> registerDevWorkflowToolsOn: aServer [
 				 McpToolResult successText: (self
 						  bindingReferencesIn: (args at: 'className')
 						  named: (args at: 'name')) ])
+]
+
+{ #category : 'modification' }
+PharoMcpServer >> moveMethod: aSelector from: aClassName to: aTargetName [
+	"Copy a method (source and protocol) to another class and remove it from the original. Refuses when the target already defines the selector. Senders are not rewritten: the answer reports how many methods send the selector so the caller can check them."
+
+	| source target selector method senders |
+	source := self classNamed: aClassName.
+	source ifNil: [ ^ 'ERROR: class not found: ' , aClassName ].
+	target := self classNamed: aTargetName.
+	target ifNil: [ ^ 'ERROR: class not found: ' , aTargetName ].
+	selector := aSelector trimBoth asSymbol.
+	(source includesSelector: selector) ifFalse: [ ^ 'ERROR: selector not found: ' , aSelector ].
+	(target includesSelector: selector) ifTrue: [ ^ 'ERROR: ' , aTargetName , ' already defines ' , aSelector ].
+	method := source >> selector.
+	^ [ self mutateImageDuring: [
+		  target compile: method sourceCode classified: method protocolName.
+		  source removeSelector: selector ].
+	  senders := (SystemNavigation default allSendersOf: selector) size.
+	  'ok: moved ' , aClassName , '>>' , aSelector , ' to ' , aTargetName , '. Methods sending ' , aSelector , ': ' , senders printString ]
+		  on: Error
+		  do: [ :e | 'ERROR: ' , e messageText asString ]
+]
+
+{ #category : 'modification' }
+PharoMcpServer >> pullUpMethod: aSelector from: aClassName [
+	"Move a method from a class to its superclass (Pharo refactoring engine)."
+
+	| class |
+	class := self classNamed: aClassName.
+	class ifNil: [ ^ 'ERROR: class not found: ' , aClassName ].
+	(class includesSelector: aSelector trimBoth asSymbol) ifFalse: [ ^ 'ERROR: selector not found: ' , aSelector ].
+	^ self runRefactoring: (RePullUpMethodRefactoring pullUp: { aSelector trimBoth asSymbol } from: class)
+]
+
+{ #category : 'modification' }
+PharoMcpServer >> pushDownMethod: aSelector from: aClassName [
+	"Move a method from a class down to its subclasses (Pharo refactoring engine)."
+
+	| class |
+	class := self classNamed: aClassName.
+	class ifNil: [ ^ 'ERROR: class not found: ' , aClassName ].
+	(class includesSelector: aSelector trimBoth asSymbol) ifFalse: [ ^ 'ERROR: selector not found: ' , aSelector ].
+	^ self runRefactoring: (RBPushDownMethodRefactoring pushDown: { aSelector trimBoth asSymbol } from: class)
+]
+
+{ #category : 'modification' }
+PharoMcpServer >> addClassSideInstanceVariables: aNameList to: aClassName [
+	"Add class-side instance variables, skipping the ones already declared. Answers the class-side instance variable names."
+
+	| class meta existing |
+	class := self classNamed: aClassName.
+	class ifNil: [ ^ 'ERROR: class not found: ' , aClassName ].
+	meta := class classSide.
+	existing := meta instVarNames collect: #asString.
+	^ [ self mutateImageDuring: [
+		  meta instanceVariableNames: (' ' join: existing , ((self normalizedNamesFrom: aNameList) reject: [ :n | existing includes: n ])) ].
+	  self stringsAsLines: class classSide instVarNames ]
+		  on: Error
+		  do: [ :e | 'ERROR: ' , e messageText asString ]
+]
+
+{ #category : 'modification' }
+PharoMcpServer >> removeClassSideInstanceVariables: aNameList from: aClassName [
+	"Remove class-side instance variables, refusing any that class-side methods still reference. Answers the remaining names."
+
+	| class meta |
+	class := self classNamed: aClassName.
+	class ifNil: [ ^ 'ERROR: class not found: ' , aClassName ].
+	meta := class classSide.
+	^ [ | names |
+	  names := self normalizedNamesFrom: aNameList.
+	  names do: [ :n |
+		  (meta instVarNames includes: n asSymbol) ifTrue: [
+			  | users |
+			  users := (meta whichSelectorsAccess: n).
+			  users ifNotEmpty: [ ^ 'ERROR: ' , n , ' is used by class-side methods ' , (', ' join: users) ] ] ].
+	  self mutateImageDuring: [
+		  meta instanceVariableNames: (' ' join: ((meta instVarNames collect: #asString) reject: [ :n | names includes: n ])) ].
+	  self stringsAsLines: class classSide instVarNames ]
+		  on: Error
+		  do: [ :e | 'ERROR: ' , e messageText asString ]
+]
+
+{ #category : 'iceberg' }
+PharoMcpServer >> iceLoad: aRepositoryName packages: aPackageList [
+	"Load the committed definitions (head commit) of the named packages of the repository into the image, in the order given, then recompute the dirty packages. Use it after the git CLI changed the branch (pull, rebase, switch) and pharo_ice_refresh re-anchored the working copy. Answers one line per package with the number of definitions loaded and the failures. A definition that fails does not stop the others."
+
+	| repo commit lines |
+	repo := self iceRepositoryNamed: aRepositoryName.
+	repo ifNil: [ ^ 'ERROR: repository not found: ' , aRepositoryName ].
+	commit := repo headCommit.
+	lines := OrderedCollection new.
+	(self normalizedNamesFrom: aPackageList) do: [ :pn | | pkg failed count |
+		pkg := repo workingCopy packages detect: [ :p | p name = pn ] ifNone: [ nil ].
+		pkg ifNil: [ lines add: pn , ': ERROR not a package of ' , aRepositoryName ] ifNotNil: [
+			failed := OrderedCollection new.
+			count := 0.
+			(commit snapshotFor: pkg) definitions do: [ :def |
+				[ self mutateImageDuring: [ def load ].
+				  count := count + 1 ]
+					on: Error
+					do: [ :e | failed add: def printString , ' ' , e messageText asString ] ].
+			lines add: pn , ': loaded ' , count printString , ', failed ' , failed size printString
+				, (failed isEmpty ifTrue: [ '' ] ifFalse: [ ' ' , (failed first: (failed size min: 5)) printString ]) ] ].
+	repo workingCopy forceCalculateDirtyPackages.
+	^ self stringsAsLines: lines
+]
+
+{ #category : 'tool registration' }
+PharoMcpServer >> registerDevWorkflowTools2On: aServer [
+	"More dev-workflow tools: method moves, pull up and push down, class-side instance variables, loading committed packages."
+
+	aServer addTool: (McpTool
+			 name: 'pharo_move_method'
+			 description: 'Copy a method (source and protocol) to another class and remove it from the original. Refuses when the target defines the selector. Senders are not rewritten; the answer gives the number of methods that send the selector.'
+			 inputSchema: (McpSchema
+					  object: {
+							  ('className' -> McpSchema string).
+							  ('selector' -> McpSchema string).
+							  ('targetClassName' -> McpSchema string) }
+					  required: #( 'className' 'selector' 'targetClassName' ))
+			 handler: [ :args |
+				 McpToolResult successText: (self
+						  moveMethod: (args at: 'selector')
+						  from: (args at: 'className')
+						  to: (args at: 'targetClassName')) ]).
+
+	aServer addTool: (McpTool
+			 name: 'pharo_pull_up_method'
+			 description: 'Move a method from a class to its superclass (Pharo refactoring engine).'
+			 inputSchema: (McpSchema
+					  object: {
+							  ('className' -> McpSchema string).
+							  ('selector' -> McpSchema string) }
+					  required: #( 'className' 'selector' ))
+			 handler: [ :args |
+				 McpToolResult successText: (self
+						  pullUpMethod: (args at: 'selector')
+						  from: (args at: 'className')) ]).
+
+	aServer addTool: (McpTool
+			 name: 'pharo_push_down_method'
+			 description: 'Move a method from a class down to its subclasses (Pharo refactoring engine).'
+			 inputSchema: (McpSchema
+					  object: {
+							  ('className' -> McpSchema string).
+							  ('selector' -> McpSchema string) }
+					  required: #( 'className' 'selector' ))
+			 handler: [ :args |
+				 McpToolResult successText: (self
+						  pushDownMethod: (args at: 'selector')
+						  from: (args at: 'className')) ]).
+
+	aServer addTool: (McpTool
+			 name: 'pharo_add_class_side_instance_variables'
+			 description: 'Add class-side instance variables to a class (comma or space separated). Names already present are skipped. Answers the class-side instance variable names.'
+			 inputSchema: (McpSchema
+					  object: {
+							  ('className' -> McpSchema string).
+							  ('instanceVariables' -> McpSchema string) }
+					  required: #( 'className' 'instanceVariables' ))
+			 handler: [ :args |
+				 McpToolResult successText: (self
+						  addClassSideInstanceVariables: (args at: 'instanceVariables')
+						  to: (args at: 'className')) ]).
+
+	aServer addTool: (McpTool
+			 name: 'pharo_remove_class_side_instance_variables'
+			 description: 'Remove class-side instance variables from a class (comma or space separated). Refuses a variable that class-side methods still use. Answers the remaining names.'
+			 inputSchema: (McpSchema
+					  object: {
+							  ('className' -> McpSchema string).
+							  ('instanceVariables' -> McpSchema string) }
+					  required: #( 'className' 'instanceVariables' ))
+			 handler: [ :args |
+				 McpToolResult successText: (self
+						  removeClassSideInstanceVariables: (args at: 'instanceVariables')
+						  from: (args at: 'className')) ]).
+
+	aServer addTool: (McpTool
+			 name: 'pharo_ice_load'
+			 description: 'Load the committed definitions (head commit) of the named packages into the image, in the order given. Use after the git CLI changed the branch and pharo_ice_refresh re-anchored the working copy. Answers one line per package with loaded and failed counts. Loading some packages one at a time can hang (see the SmtIR notes); give dependency order.'
+			 inputSchema: (McpSchema
+					  object: {
+							  ('repositoryName' -> McpSchema string).
+							  ('packages' -> (McpSchema string: 'Comma or space-separated package names, in load order')) }
+					  required: #( 'repositoryName' 'packages' ))
+			 handler: [ :args |
+				 McpToolResult successText: (self
+						  iceLoad: (args at: 'repositoryName')
+						  packages: (args at: 'packages')) ])
 ]

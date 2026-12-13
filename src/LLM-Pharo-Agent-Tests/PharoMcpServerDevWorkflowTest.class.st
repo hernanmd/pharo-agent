@@ -185,3 +185,53 @@ PharoMcpServerDevWorkflowTest >> testSetSuperclassKeepsMethods [
 	self assert: b superclass equals: a.
 	self assert: (b includesSelector: #one)
 ]
+
+{ #category : 'tests' }
+PharoMcpServerDevWorkflowTest >> testAddAndRemoveClassSideInstanceVariables [
+	| class |
+	class := self makeScratchClass: #ZzPa20A slots: #(  ).
+	self assert: (self server addClassSideInstanceVariables: 'one two' to: 'ZzPa20A') equals: 'one
+two'.
+	self assert: (self server addClassSideInstanceVariables: 'two three' to: 'ZzPa20A') equals: 'one
+two
+three'.
+	class classSide compile: 'useOne ^ one' classified: 'test'.
+	self assert: ((self server removeClassSideInstanceVariables: 'one' from: 'ZzPa20A') beginsWith: 'ERROR: one is used').
+	self assert: (self server removeClassSideInstanceVariables: 'two three' from: 'ZzPa20A') equals: 'one'
+]
+
+{ #category : 'tests' }
+PharoMcpServerDevWorkflowTest >> testIceLoadUnknownRepositoryAndPackage [
+
+	self assert: (self server iceLoad: 'NoSuchRepo' packages: 'X') equals: 'ERROR: repository not found: NoSuchRepo'.
+	IceRepository registry detect: [ :r | r name = 'pharo-agent' ] ifNone: [ ^ self skip: 'pharo-agent is not an Iceberg repository here' ].
+	self assert: ((self server iceLoad: 'pharo-agent' packages: 'NoSuchPackage') includesSubstring: 'NoSuchPackage: ERROR not a package')
+]
+
+{ #category : 'tests' }
+PharoMcpServerDevWorkflowTest >> testMoveMethod [
+	| a b |
+	a := self makeScratchClass: #ZzPa21A slots: #(  ).
+	b := self makeScratchClass: #ZzPa21B slots: #(  ).
+	a compile: 'zzMoved ^ 42' classified: 'moved protocol'.
+	self assert: ((self server moveMethod: 'zzMoved' from: 'ZzPa21A' to: 'ZzPa21B') beginsWith: 'ok: moved').
+	self deny: (a includesSelector: #zzMoved).
+	self assert: (b >> #zzMoved) protocolName equals: 'moved protocol'.
+	self assert: (self server moveMethod: 'zzMoved' from: 'ZzPa21A' to: 'ZzPa21B') equals: 'ERROR: selector not found: zzMoved'.
+	a compile: 'zzMoved ^ 1' classified: 'x'.
+	self assert: (self server moveMethod: 'zzMoved' from: 'ZzPa21A' to: 'ZzPa21B') equals: 'ERROR: ZzPa21B already defines zzMoved'
+]
+
+{ #category : 'tests' }
+PharoMcpServerDevWorkflowTest >> testPullUpAndPushDownMethod [
+	| a b |
+	a := self makeScratchClass: #ZzPa22A slots: #(  ).
+	b := Smalltalk globals at: #ZzPa22A.
+	b := (a << #ZzPa22B) package: 'LLM-Pharo-Agent-Tests-Scratch'; install.
+	b compile: 'zzUp ^ 7' classified: 'test'.
+	self assert: (self server pullUpMethod: 'zzUp' from: 'ZzPa22B') equals: 'ok'.
+	self assert: ((Smalltalk globals at: #ZzPa22A) includesSelector: #zzUp).
+	self deny: ((Smalltalk globals at: #ZzPa22B) includesSelector: #zzUp).
+	self assert: (self server pushDownMethod: 'zzUp' from: 'ZzPa22A') equals: 'ok'.
+	self assert: ((Smalltalk globals at: #ZzPa22B) includesSelector: #zzUp)
+]
