@@ -261,3 +261,13 @@ PharoMcpServerDevWorkflowTest >> testSafeCommitRefusals [
 	(#( 'dev' 'main' 'master' ) includes: repo branch name)
 		ifTrue: [ self assert: ((self server iceSafeCommit: 'pharo-agent' message: 'x') beginsWith: 'ERROR: refusing to commit on') ]
 ]
+
+{ #category : 'tests' }
+PharoMcpServerDevWorkflowTest >> testCompileWarnsOnUndeclaredVariable [
+	| result |
+	self makeScratchClass: #ZzPa31A slots: #(  ).
+	result := self server compileMethodSource: 'zzUses ^ ZzPaNoSuchGlobal31 foo' forClassNamed: 'ZzPa31A' protocol: 'test' classSide: false.
+	self assert: (result includesSubstring: 'WARNING: undeclared variables: ZzPaNoSuchGlobal31').
+	result := self server compileMethodSource: 'zzFine ^ 1' forClassNamed: 'ZzPa31A' protocol: 'test' classSide: false.
+	self deny: (result includesSubstring: 'WARNING')
+]

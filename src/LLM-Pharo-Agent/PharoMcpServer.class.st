@@ -330,7 +330,31 @@ PharoMcpServer >> compileMethodSource: sourceCode forClassNamed: className proto
 	unescaped := self unescapeSmalltalkSource: sourceCode.
 	selector := self mutateImageDuring: [
 		            behavior compile: unescaped classified: protocolName ].
-	^ 'Compiled ' , behavior name , '>>' , selector
+	^ 'Compiled ' , behavior name , '>>' , selector , (self undeclaredWarningFor: behavior >> selector)
+]
+
+{ #category : 'modification' }
+PharoMcpServer >> undeclaredWarningFor: aCompiledMethod [
+	"Pharo compiles a method that names an undeclared variable without an error. Answer a warning naming those variables, or an empty string."
+
+	| names |
+	names := (aCompiledMethod literals select: [ :lit |
+		          lit isVariableBinding and: [ (lit isKindOf: UndeclaredVariable) or: [ Undeclared includesKey: lit key ] ] ])
+		         collect: [ :lit | lit key asString ].
+	names isEmpty ifTrue: [ ^ '' ].
+	^ String cr , 'WARNING: undeclared variables: ' , (', ' join: names asSet asSortedCollection)
+]
+
+{ #category : 'xref' }
+PharoMcpServer >> implementorsOf: aSelector [
+	"Methods implementing aSelector anywhere in the image. Tolerates a class whose selector cache disagrees with its method dictionary (SystemNavigation>>allImplementorsOf: fails on one)."
+
+	| result |
+	result := OrderedCollection new.
+	SystemNavigation default allBehaviorsDo: [ :b |
+		(b includesSelector: aSelector) ifTrue: [
+			(b compiledMethodAt: aSelector ifAbsent: [ nil ]) ifNotNil: [ :m | result add: m ] ] ].
+	^ result
 ]
 
 { #category : 'private' }
@@ -2162,7 +2186,7 @@ PharoMcpServer >> renameMethod: aSelector in: aClassName to: aNewSelector allImp
 	new := aNewSelector trimBoth asSymbol.
 	old numArgs = new numArgs ifFalse: [ ^ 'ERROR: selectors must have the same number of arguments' ].
 	(class includesSelector: old) ifFalse: [ ^ 'ERROR: selector not found: ' , aSelector ].
-	others := (SystemNavigation default allImplementorsOf: old) reject: [ :m | m methodClass == class ].
+	others := (self implementorsOf: old) reject: [ :m | m methodClass == class ].
 	(others notEmpty and: [ allBoolean not ]) ifTrue: [
 		^ 'ERROR: not renamed. The refactoring renames EVERY implementor of ' , aSelector , ' and rewrites all senders; '
 		  , others size printString , ' other implementors: ' , (', ' join: ((others first: (others size min: 15)) collect: [ :m | m methodClass name , '>>' , m selector ]))
