@@ -32,31 +32,31 @@ PharoMcpServerDevWorkflowTest >> server [
 { #category : 'running' }
 PharoMcpServerDevWorkflowTest >> tearDown [
 
-	#( #ZzPaDevA #ZzPaDevB #ZzPaDevRenamed ) do: [ :n | self removeScratch: n ].
+	(Smalltalk globals keys select: [ :k | k beginsWith: 'ZzPa' ]) do: [ :n | self removeScratch: n ].
 	super tearDown
 ]
 
 { #category : 'tests' }
 PharoMcpServerDevWorkflowTest >> testBindingReferences [
 	| result |
-	self makeScratchClass: #ZzPaDevA slots: #(  ).
-	(Smalltalk globals at: #ZzPaDevA) addClassVarNamed: #Shared.
-	(Smalltalk globals at: #ZzPaDevA) compile: 'readShared ^ Shared' classified: 'test'.
-	result := self server bindingReferencesIn: 'ZzPaDevA' named: 'Shared'.
-	self assert: result equals: 'ZzPaDevA>>#readShared'.
-	self assert: (self server bindingReferencesIn: 'ZzPaDevA' named: 'NoSuchThing') equals: 'ERROR: no class variable, pool variable or global NoSuchThing visible from ZzPaDevA'
+	self makeScratchClass: #ZzPa0A slots: #(  ).
+	(Smalltalk globals at: #ZzPa0A) addClassVarNamed: #Shared.
+	(Smalltalk globals at: #ZzPa0A) compile: 'readShared ^ Shared' classified: 'test'.
+	result := self server bindingReferencesIn: 'ZzPa0A' named: 'Shared'.
+	self assert: result equals: 'ZzPa0A>>#readShared'.
+	self assert: (self server bindingReferencesIn: 'ZzPa0A' named: 'NoSuchThing') equals: 'ERROR: no class variable, pool variable or global NoSuchThing visible from ZzPa0A'
 ]
 
 { #category : 'tests' }
 PharoMcpServerDevWorkflowTest >> testClassVariables [
 	| result |
-	self makeScratchClass: #ZzPaDevA slots: #(  ).
-	result := self server addClassVariables: 'One, Two' to: 'ZzPaDevA'.
+	self makeScratchClass: #ZzPa1A slots: #(  ).
+	result := self server addClassVariables: 'One, Two' to: 'ZzPa1A'.
 	self assert: result equals: 'One
 Two'.
-	(Smalltalk globals at: #ZzPaDevA) compile: 'useOne ^ One' classified: 'test'.
-	self assert: ((self server removeClassVariables: 'One' from: 'ZzPaDevA') beginsWith: 'ERROR: One is referenced').
-	self assert: (self server removeClassVariables: 'Two' from: 'ZzPaDevA') equals: 'One'
+	(Smalltalk globals at: #ZzPa1A) compile: 'useOne ^ One' classified: 'test'.
+	self assert: ((self server removeClassVariables: 'One' from: 'ZzPa1A') beginsWith: 'ERROR: One is referenced').
+	self assert: (self server removeClassVariables: 'Two' from: 'ZzPa1A') equals: 'One'
 ]
 
 { #category : 'tests' }
@@ -87,101 +87,101 @@ PharoMcpServerDevWorkflowTest >> testImageInfo [
 { #category : 'tests' }
 PharoMcpServerDevWorkflowTest >> testInstVarReferences [
 	| class result |
-	class := self makeScratchClass: #ZzPaDevA slots: #( #alpha ).
+	class := self makeScratchClass: #ZzPa5A slots: #( #alpha ).
 	class compile: 'alpha ^ alpha' classified: 'test'.
 	class compile: 'alpha: x alpha := x' classified: 'test'.
 	class compile: 'bump alpha := alpha + 1. ^ alpha' classified: 'test'.
-	result := self server instVarReferencesIn: 'ZzPaDevA' named: 'alpha'.
-	self assert: (result includesSubstring: 'ZzPaDevA>>#alpha (read)').
-	self assert: (result includesSubstring: 'ZzPaDevA>>#alpha: (write)').
-	self assert: (result includesSubstring: 'ZzPaDevA>>#bump (read write)').
-	self assert: (self server instVarReferencesIn: 'ZzPaDevA' named: 'beta') equals: 'ERROR: no instance variable beta in ZzPaDevA'
+	result := self server instVarReferencesIn: 'ZzPa5A' named: 'alpha'.
+	self assert: (result includesSubstring: 'ZzPa5A>>#alpha (read)').
+	self assert: (result includesSubstring: 'ZzPa5A>>#alpha: (write)').
+	self assert: (result includesSubstring: 'ZzPa5A>>#bump (read write)').
+	self assert: (self server instVarReferencesIn: 'ZzPa5A' named: 'beta') equals: 'ERROR: no instance variable beta in ZzPa5A'
 ]
 
 { #category : 'tests' }
 PharoMcpServerDevWorkflowTest >> testRecategorizeMethod [
 	| class |
-	class := self makeScratchClass: #ZzPaDevA slots: #(  ).
+	class := self makeScratchClass: #ZzPa6A slots: #(  ).
 	class compile: 'foo ^ 1' classified: 'one'.
-	self assert: (self server recategorizeMethod: 'foo' in: 'ZzPaDevA' protocol: 'two' classSide: false) equals: 'ok'.
+	self assert: (self server recategorizeMethod: 'foo' in: 'ZzPa6A' protocol: 'two' classSide: false) equals: 'ok'.
 	self assert: (class >> #foo) protocolName equals: 'two'.
-	self assert: (self server recategorizeMethod: 'nope' in: 'ZzPaDevA' protocol: 'two' classSide: false) equals: 'ERROR: selector not found: nope'
+	self assert: (self server recategorizeMethod: 'nope' in: 'ZzPa6A' protocol: 'two' classSide: false) equals: 'ERROR: selector not found: nope'
 ]
 
 { #category : 'tests' }
 PharoMcpServerDevWorkflowTest >> testRemoveClassRefusesReferencedClass [
 	| class result |
-	class := self makeScratchClass: #ZzPaDevA slots: #(  ).
-	self makeScratchClass: #ZzPaDevB slots: #(  ).
-	(Smalltalk globals at: #ZzPaDevB) compile: 'make ^ ZzPaDevA new' classified: 'test'.
-	result := self server removeClassNamed: 'ZzPaDevA' force: false.
+	class := self makeScratchClass: #ZzPa7A slots: #(  ).
+	self makeScratchClass: #ZzPa7B slots: #(  ).
+	(Smalltalk globals at: #ZzPa7B) compile: 'make ^ ZzPa7A new' classified: 'test'.
+	result := self server removeClassNamed: 'ZzPa7A' force: false.
 	self assert: (result beginsWith: 'ERROR: not removed').
-	self assert: (result includesSubstring: 'ZzPaDevB>>#make').
-	self assert: (Smalltalk globals includesKey: #ZzPaDevA).
-	self assert: (self server removeClassNamed: 'ZzPaDevA' force: true) equals: 'removed ZzPaDevA'.
-	self deny: (Smalltalk globals includesKey: #ZzPaDevA)
+	self assert: (result includesSubstring: 'ZzPa7B>>#make').
+	self assert: (Smalltalk globals includesKey: #ZzPa7A).
+	self assert: (self server removeClassNamed: 'ZzPa7A' force: true) equals: 'removed ZzPa7A'.
+	self deny: (Smalltalk globals includesKey: #ZzPa7A)
 ]
 
 { #category : 'tests' }
 PharoMcpServerDevWorkflowTest >> testRemoveUnreferencedClass [
 
-	self makeScratchClass: #ZzPaDevA slots: #(  ).
-	self assert: (self server removeClassNamed: 'ZzPaDevA' force: false) equals: 'removed ZzPaDevA'.
-	self assert: (self server removeClassNamed: 'ZzPaDevA' force: false) equals: 'ERROR: class not found: ZzPaDevA'
+	self makeScratchClass: #ZzPa8A slots: #(  ).
+	self assert: (self server removeClassNamed: 'ZzPa8A' force: false) equals: 'removed ZzPa8A'.
+	self assert: (self server removeClassNamed: 'ZzPa8A' force: false) equals: 'ERROR: class not found: ZzPa8A'
 ]
 
 { #category : 'tests' }
 PharoMcpServerDevWorkflowTest >> testRenameClassRewritesReferences [
 	| result |
-	self makeScratchClass: #ZzPaDevA slots: #(  ).
-	self makeScratchClass: #ZzPaDevB slots: #(  ).
-	(Smalltalk globals at: #ZzPaDevB) compile: 'make ^ ZzPaDevA new' classified: 'test'.
-	result := self server renameClass: 'ZzPaDevA' to: 'ZzPaDevRenamed'.
+	self makeScratchClass: #ZzPa9A slots: #(  ).
+	self makeScratchClass: #ZzPa9B slots: #(  ).
+	(Smalltalk globals at: #ZzPa9B) compile: 'make ^ ZzPa9A new' classified: 'test'.
+	result := self server renameClass: 'ZzPa9A' to: 'ZzPa9R'.
 	self assert: result equals: 'ok'.
-	self assert: ((Smalltalk globals at: #ZzPaDevB) >> #make) sourceCode equals: 'make ^ ZzPaDevRenamed new'.
-	self deny: (Smalltalk globals includesKey: #ZzPaDevA)
+	self assert: ((Smalltalk globals at: #ZzPa9B) >> #make) sourceCode equals: 'make ^ ZzPa9R new'.
+	self deny: (Smalltalk globals includesKey: #ZzPa9A)
 ]
 
 { #category : 'tests' }
 PharoMcpServerDevWorkflowTest >> testRenameInstanceVariableRewritesMethods [
 	| class |
-	class := self makeScratchClass: #ZzPaDevA slots: #( #alpha ).
+	class := self makeScratchClass: #ZzPa10A slots: #( #alpha ).
 	class compile: 'alpha ^ alpha' classified: 'test'.
-	self assert: (self server renameInstanceVariable: 'alpha' to: 'gamma' in: 'ZzPaDevA') equals: 'ok'.
-	self assert: ((Smalltalk globals at: #ZzPaDevA) >> #alpha) sourceCode equals: 'alpha ^ gamma'.
-	self assert: ((Smalltalk globals at: #ZzPaDevA) instVarNames) equals: #( #gamma )
+	self assert: (self server renameInstanceVariable: 'alpha' to: 'gamma' in: 'ZzPa10A') equals: 'ok'.
+	self assert: ((Smalltalk globals at: #ZzPa10A) >> #alpha) sourceCode equals: 'alpha ^ gamma'.
+	self assert: ((Smalltalk globals at: #ZzPa10A) instVarNames) equals: #( #gamma )
 ]
 
 { #category : 'tests' }
 PharoMcpServerDevWorkflowTest >> testRenameMethodRewritesSenders [
 	| a b |
-	a := self makeScratchClass: #ZzPaDevA slots: #(  ).
-	b := self makeScratchClass: #ZzPaDevB slots: #(  ).
+	a := self makeScratchClass: #ZzPa11A slots: #(  ).
+	b := self makeScratchClass: #ZzPa11B slots: #(  ).
 	a compile: 'oldName: x ^ x' classified: 'test'.
-	b compile: 'call ^ ZzPaDevA new oldName: 3' classified: 'test'.
-	self assert: (self server renameMethod: 'oldName:' in: 'ZzPaDevA' to: 'newName:') equals: 'ok'.
+	b compile: 'call ^ ZzPa11A new oldName: 3' classified: 'test'.
+	self assert: (self server renameMethod: 'oldName:' in: 'ZzPa11A' to: 'newName:') equals: 'ok'.
 	self assert: (a includesSelector: #newName:).
 	self deny: (a includesSelector: #oldName:).
-	self assert: (b >> #call) sourceCode equals: 'call ^ ZzPaDevA new newName: 3'.
-	self assert: (self server renameMethod: 'newName:' in: 'ZzPaDevA' to: 'two:args:') equals: 'ERROR: selectors must have the same number of arguments'
+	self assert: (b >> #call) sourceCode equals: 'call ^ ZzPa11A new newName: 3'.
+	self assert: (self server renameMethod: 'newName:' in: 'ZzPa11A' to: 'two:args:') equals: 'ERROR: selectors must have the same number of arguments'
 ]
 
 { #category : 'tests' }
 PharoMcpServerDevWorkflowTest >> testSetClassComment [
 	| class |
-	class := self makeScratchClass: #ZzPaDevA slots: #(  ).
-	self assert: (self server setCommentOf: 'ZzPaDevA' to: 'hello') equals: 'ok'.
+	class := self makeScratchClass: #ZzPa12A slots: #(  ).
+	self assert: (self server setCommentOf: 'ZzPa12A' to: 'hello') equals: 'ok'.
 	self assert: class comment equals: 'hello'
 ]
 
 { #category : 'tests' }
 PharoMcpServerDevWorkflowTest >> testSetSuperclassKeepsMethods [
 	| a b |
-	a := self makeScratchClass: #ZzPaDevA slots: #(  ).
-	b := self makeScratchClass: #ZzPaDevB slots: #(  ).
+	a := self makeScratchClass: #ZzPa13A slots: #(  ).
+	b := self makeScratchClass: #ZzPa13B slots: #(  ).
 	b compile: 'one ^ 1' classified: 'test'.
-	self assert: (self server setSuperclassOf: 'ZzPaDevB' to: 'ZzPaDevA') equals: 'ok: ZzPaDevB superclass is now ZzPaDevA'.
-	b := Smalltalk globals at: #ZzPaDevB.
+	self assert: (self server setSuperclassOf: 'ZzPa13B' to: 'ZzPa13A') equals: 'ok: ZzPa13B superclass is now ZzPa13A'.
+	b := Smalltalk globals at: #ZzPa13B.
 	self assert: b superclass equals: a.
 	self assert: (b includesSelector: #one)
 ]
