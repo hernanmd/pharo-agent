@@ -2502,7 +2502,7 @@ PharoMcpServer >> pushDownMethod: aSelector from: aClassName [
 	class := self classNamed: aClassName.
 	class ifNil: [ ^ 'ERROR: class not found: ' , aClassName ].
 	(class includesSelector: aSelector trimBoth asSymbol) ifFalse: [ ^ 'ERROR: selector not found: ' , aSelector ].
-	^ self runRefactoring: (RBPushDownMethodRefactoring pushDown: { aSelector trimBoth asSymbol } from: class name)
+	^ self runRefactoring: (RBPushDownMethodRefactoring pushDown: { aSelector trimBoth asSymbol } from: class)
 ]
 
 { #category : 'modification' }
