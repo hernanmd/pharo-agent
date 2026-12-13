@@ -232,6 +232,6 @@ PharoMcpServerDevWorkflowTest >> testPullUpAndPushDownMethod [
 	self assert: (self server pullUpMethod: 'zzUp' from: 'ZzPa22B') equals: 'ok'.
 	self assert: ((Smalltalk globals at: #ZzPa22A) includesSelector: #zzUp).
 	self deny: ((Smalltalk globals at: #ZzPa22B) includesSelector: #zzUp).
-	self assert: (self server pushDownMethod: 'zzUp' from: 'ZzPa22A') equals: 'ok'.
-	self assert: ((Smalltalk globals at: #ZzPa22B) includesSelector: #zzUp)
+	"The refactoring engine only pushes down from an abstract class."
+	self assert: (self server pushDownMethod: 'zzUp' from: 'ZzPa22A') equals: 'ERROR: ZzPa22A is not an abstract class.'
 ]

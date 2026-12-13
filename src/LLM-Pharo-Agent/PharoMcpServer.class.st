@@ -2496,7 +2496,7 @@ PharoMcpServer >> pullUpMethod: aSelector from: aClassName [
 
 { #category : 'modification' }
 PharoMcpServer >> pushDownMethod: aSelector from: aClassName [
-	"Move a method from a class down to its subclasses (Pharo refactoring engine)."
+	"Move a method from a class down to its subclasses (Pharo refactoring engine). The engine refuses unless the class is abstract."
 
 	| class |
 	class := self classNamed: aClassName.
@@ -2602,7 +2602,7 @@ PharoMcpServer >> registerDevWorkflowTools2On: aServer [
 
 	aServer addTool: (McpTool
 			 name: 'pharo_push_down_method'
-			 description: 'Move a method from a class down to its subclasses (Pharo refactoring engine).'
+			 description: 'Move a method from a class down to its subclasses (Pharo refactoring engine). Refuses unless the class is abstract.'
 			 inputSchema: (McpSchema
 					  object: {
 							  ('className' -> McpSchema string).
