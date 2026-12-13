@@ -282,3 +282,15 @@ PharoMcpServerDevWorkflowTest >> testSideClassMeansClassSide [
 	self assert: (class classSide includesSelector: #zzMeta).
 	self deny: (class includesSelector: #zzMeta)
 ]
+
+{ #category : 'tests' }
+PharoMcpServerDevWorkflowTest >> testIceDiffSeesAnUnflaggedChange [
+	"ir_dev #85: a change Iceberg has not flagged (here: the package flag is cleared after the edit) still shows up."
+	| repo pkg result |
+	repo := IceRepository registry detect: [ :r | r name = 'pharo-agent' ] ifNone: [ ^ self skip: 'pharo-agent is not an Iceberg repository here' ].
+	PharoMcpServer compile: 'zzUnflaggedProbe ^ 1' classified: 'tests'.
+	[ pkg := repo workingCopy packageNamed: 'LLM-Pharo-Agent'.
+	  pkg beClean.
+	  result := self server iceDiffFor: 'pharo-agent' ] ensure: [ PharoMcpServer removeSelector: #zzUnflaggedProbe ].
+	self assert: (result includesSubstring: 'Addition PharoMcpServer>>zzUnflaggedProbe')
+]

@@ -2105,7 +2105,7 @@ PharoMcpServer >> iceDiffFor: aRepositoryName [
 	repo := self iceRepositoryNamed: aRepositoryName.
 	repo ifNil: [ ^ 'ERROR: repository not found: ' , aRepositoryName ].
 	lines := OrderedCollection new.
-	repo workingCopyDiff tree allChildrenDo: [ :node | | op def |
+	(self iceFullDiffFor: repo) tree allChildrenDo: [ :node | | op def |
 		op := node value.
 		(op respondsTo: #definition) ifTrue: [
 			def := op definition.
@@ -2336,7 +2336,7 @@ PharoMcpServer >> registerDevWorkflowToolsOn: aServer [
 
 	aServer addTool: (McpTool
 			 name: 'pharo_ice_diff'
-			 description: 'List the classes and methods that differ between the image and the last commit of the repository, as Addition, Removal or Modification Class>>selector. Run it before pharo_ice_commit to catch image drift.'
+			 description: 'List the classes and methods that differ between the image and the last commit of the repository, over every package (not only the ones Iceberg flags), as Addition, Removal or Modification Class>>selector. Exactly what pharo_ice_safe_commit would commit. Run it before every commit.'
 			 inputSchema: (McpSchema
 					  object: { ('repositoryName' -> McpSchema string) }
 					  required: #( 'repositoryName' ))
@@ -2704,7 +2704,7 @@ PharoMcpServer >> iceSafeCommit: aRepositoryName message: aMessage [
 	branchName := repo branch name.
 	(#( 'dev' 'main' 'master' ) includes: branchName) ifTrue: [
 		^ 'ERROR: refusing to commit on ' , branchName , '; create a feature branch with the git CLI, then pharo_ice_refresh' ].
-	^ [ diff := repo workingCopyDiff.
+	^ [ diff := self iceFullDiffFor: repo.
 	  count := 0.
 	  diff tree allChildrenDo: [ :node |
 		  ((node value respondsTo: #definition) and: [
@@ -2736,4 +2736,17 @@ PharoMcpServer >> registerDevWorkflowTools3On: aServer [
 				 McpToolResult successText: (self
 						  iceSafeCommit: (args at: 'repositoryName')
 						  message: (args at: 'message')) ])
+]
+
+{ #category : 'iceberg' }
+PharoMcpServer >> iceFullDiffFor: aRepository [
+	"The diff between the image and the head commit over EVERY package. IceRepository>>workingCopyDiff covers only the
+	 packages Iceberg already flags as modified, so a class that is in git but never loaded into the image (no flag set) is
+	 invisible to it, and so to a commit built from it (ir_dev #85). A full diff costs a few seconds on a large repository."
+
+	^ IceDiff new
+		  sourceVersion: aRepository workingCopy;
+		  targetVersion: aRepository headCommit;
+		  buildFull;
+		  yourself
 ]
