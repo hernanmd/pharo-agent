@@ -194,12 +194,17 @@ McpHttpTransport >> methodNotAllowedResponseFor: aZnRequest [
 
 { #category : 'private' }
 McpHttpTransport >> noContentResponse [
-	"Return an empty JSON object with HTTP 200. JSON-RPC notifications
-	 expect no content, but 200 with {} is the most widely compatible
-	 response across MCP HTTP clients."
+	"The reply to a POST that carries no request, such as the notification
+	 notifications/initialized: HTTP 202 Accepted with no body, as the MCP
+	 Streamable HTTP transport requires. Clients that follow the specification
+	 strictly (Codex) refuse the server when they get 200 with {} instead."
 
-	^ ZnResponse ok:
-		  (ZnEntity with: '{}' type: ZnMimeType applicationJson)
+	^ ZnResponse new
+		  statusLine: (ZnStatusLine code: 202);
+		  headers: (ZnHeaders defaultResponseHeaders
+				   contentLength: 0;
+				   yourself);
+		  yourself
 ]
 
 { #category : 'accessing' }
