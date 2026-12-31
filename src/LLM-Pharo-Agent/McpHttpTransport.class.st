@@ -126,21 +126,6 @@ McpHttpTransport >> initialize [
 ]
 
 { #category : 'private' }
-McpHttpTransport >> isNotificationBody: aBodyString [
-	"Detect JSON-RPC notifications so we can honor the MCP Streamable HTTP
-	 requirement to answer them with HTTP 202 and no body."
-
-	| payload |
-	aBodyString ifNil: [ ^ false ].
-	aBodyString trimBoth ifEmpty: [ ^ false ].
-	payload := [ STONJSON fromString: aBodyString ]
-		           on: Error
-		           do: [ :ex | ^ false ].
-	(payload respondsTo: #includesKey:) ifFalse: [ ^ false ].
-	^ (payload includesKey: 'method') and: [ (payload includesKey: 'id') not ]
-]
-
-{ #category : 'private' }
 McpHttpTransport >> isRunning [
 
 	^ running

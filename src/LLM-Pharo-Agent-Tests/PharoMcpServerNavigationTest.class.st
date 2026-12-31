@@ -20,7 +20,43 @@ PharoMcpServerNavigationTest >> setUp [
 PharoMcpServerNavigationTest >> tearDown [
 
 	server ifNotNil: [ server flushSendersCache ].
+	self removeRunTestsFixture.
 	super tearDown
+]
+
+{ #category : 'running' }
+PharoMcpServerNavigationTest >> makeRunTestsFixture [
+	"A TestCase with one passing and one failing test, created for the test that needs it and removed in tearDown. It lives in a
+	 package of its own, so a run of LLM-Pharo-Agent-Tests as a package never meets it (review of PR #3, 5)."
+
+	| fixture |
+	fixture := TestCase << self runTestsFixtureName
+		           package: self runTestsFixturePackageName;
+		           install.
+	fixture compile: 'testPasses
+	self assert: 1 + 1 equals: 2' classified: 'tests'.
+	fixture compile: 'testFailsOnPurpose
+	self assert: false description: ''intentional failure for the runTests fixture'' ' classified: 'tests'.
+	^ fixture
+]
+
+{ #category : 'running' }
+PharoMcpServerNavigationTest >> removeRunTestsFixture [
+
+	(Smalltalk globals at: self runTestsFixtureName ifAbsent: [ nil ]) ifNotNil: [ :c | c removeFromSystem ].
+	(PackageOrganizer default packageNamed: self runTestsFixturePackageName ifAbsent: [ nil ]) ifNotNil: [ :p | p removeFromSystem ]
+]
+
+{ #category : 'running' }
+PharoMcpServerNavigationTest >> runTestsFixtureName [
+
+	^ #ZzPharoMcpRunTestsFixture
+]
+
+{ #category : 'running' }
+PharoMcpServerNavigationTest >> runTestsFixturePackageName [
+
+	^ 'ZzPharoMcpRunTestsFixture'
 ]
 
 { #category : 'tests - batch' }
@@ -172,7 +208,8 @@ PharoMcpServerNavigationTest >> testRunTestsReportsTypedResult [
 	 into test-running on the single-threaded image."
 
 	| r |
-	r := server runTestsFor: 'PharoMcpServerRunTestsFixture'.
+	self makeRunTestsFixture.
+	r := server runTestsFor: self runTestsFixtureName.
 	self assert: (r at: 'run') equals: 2.
 	self assert: (r at: 'passed') equals: 1.
 	self assert: (r at: 'failureCount') equals: 1.
