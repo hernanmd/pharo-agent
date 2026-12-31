@@ -335,16 +335,17 @@ PharoMcpServerDevWorkflowTest >> testIceDiffSeesAnUnflaggedChange [
 { #category : 'tests' }
 PharoMcpServerDevWorkflowTest >> testIceLoadRefusesWhatItWouldOverwrite [
 	"Review B1: the image has a definition that differs from the commit; without overwrite the load refuses and lists it."
-	| fixture original result |
+	| target original result |
 	self agentRepository.
-	fixture := PharoMcpServerRunTestsFixture.
-	original := (fixture >> #testFailsOnPurpose) sourceCode.
-	[ fixture compile: original , String cr , String tab , '"zzReviewProbe"' classified: 'tests'.
+	"a committed method of this package, changed in the image for the duration of the test and restored in ensure"
+	target := McpHttpTransportWithoutSocket.
+	original := (target >> #stop) sourceCode.
+	[ target compile: original , String cr , String tab , '"zzReviewProbe"' classified: 'operations'.
 	  result := self server iceLoad: 'pharo-agent' packages: 'LLM-Pharo-Agent-Tests' overwrite: false.
 	  self assert: (result beginsWith: 'ERROR: nothing loaded.').
-	  self assert: (result includesSubstring: 'PharoMcpServerRunTestsFixture>>testFailsOnPurpose').
-	  self assert: ((fixture >> #testFailsOnPurpose) sourceCode includesSubstring: 'zzReviewProbe') ]
-		ensure: [ fixture compile: original classified: 'tests' ]
+	  self assert: (result includesSubstring: 'McpHttpTransportWithoutSocket>>stop').
+	  self assert: ((target >> #stop) sourceCode includesSubstring: 'zzReviewProbe') ]
+		ensure: [ target compile: original classified: 'operations' ]
 ]
 
 { #category : 'tests' }
